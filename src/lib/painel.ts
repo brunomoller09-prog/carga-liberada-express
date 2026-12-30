@@ -24,8 +24,9 @@ export const MOTIVOS = [
   "Lacre", "Paletes", "Destino", "Notas fiscais", "Nada (emitida de novo igual)",
 ];
 
-// Acima disso é quase sempre erro de digitação: não entra na soma.
-export const MAX_PALETES = 60;
+// Trava contra erro de digitação (ex.: 2828): acima disso não entra na soma.
+// Cargas de 103 a 105 paletes para Terceiro são reais (confirmado pelo Bruno).
+export const MAX_PALETES = 200;
 
 // Vai compactado para o navegador: textos repetidos viram número (posição na lista).
 export type PacotePainel = {

@@ -178,7 +178,8 @@ function VisaoGeral({ lista, filtros, filtrar, alternar }: AbaProps) {
   const dias = new Set(lista.map((r) => r.dia)).size;
   const notas = soma(lista, (r) => r.notas);
   const paletes = soma(lista, paletesOk);
-  const foraPaletes = lista.filter((r) => !r.paletes || r.paletes > MAX_PALETES).length;
+  const semPaletes = lista.filter((r) => !r.paletes).length;
+  const demais = lista.filter((r) => r.paletes > MAX_PALETES).length;
   const certas = total ? ((total - refeitas) / total) * 100 : 0;
   const ultimas = useMemo(() => [...lista].reverse().slice(0, 60), [lista]);
 
@@ -208,7 +209,7 @@ function VisaoGeral({ lista, filtros, filtrar, alternar }: AbaProps) {
           <Mini valores={colunas.map((c) => c.a + c.b)} />
         </div>
         <div className="pn-card pn-kpi"><h2>Notas fiscais</h2><b>{num(notas)}</b><small>cada nota conta uma vez</small></div>
-        <div className="pn-card pn-kpi"><h2>Paletes</h2><b>{num(paletes)}</b><small>{foraPaletes ? `${num(foraPaletes)} fora: zero ou mais de ${MAX_PALETES}` : `${dec(paletes / total)} por carga`}</small></div>
+        <div className="pn-card pn-kpi"><h2>Paletes</h2><b>{num(paletes)}</b><small>{demais ? `${num(demais)} para conferir: mais de ${MAX_PALETES}` : semPaletes ? `${num(semPaletes)} ${semPaletes === 1 ? "carga" : "cargas"} com zero` : `${dec(paletes / total)} por carga`}</small></div>
         <div className="pn-card pn-kpi">
           <h2>Certas de primeira</h2><b>{dec(certas)}<i>%</i></b><small>{num(total - refeitas)} de {num(total)}</small>
           <Anel valor={certas} />
@@ -341,7 +342,6 @@ function Barras({ regs, dim, filtros, alternar }: { regs: Reg[]; dim: "transp" |
 }
 
 function Tabela({ regs, completa }: { regs: Reg[]; completa?: boolean }) {
-  const max = MAX_PALETES;
   return (
     <div className="pn-tab">
       <table>
@@ -351,7 +351,7 @@ function Tabela({ regs, completa }: { regs: Reg[]; completa?: boolean }) {
             <tr key={i}>
               <td className="f">{ddmm(r.dia)}</td><td className="f">{pad(r.hora)}:{pad(r.min % 60)}</td><td className="m">{r.placa}</td>
               <td>{r.transp}</td><td>{r.destino}</td><td>{r.motorista}</td>{completa && <td>{r.conferente}</td>}<td className="d">{r.notas}</td>
-              <td><span className="pn-pal"><i style={{ width: Math.min(1, r.paletes / max) * 90 }} />{r.paletes > max ? "conferir" : r.paletes}</span></td>
+              <td><span className="pn-pal"><i style={{ width: Math.min(90, r.paletes * 1.5) }} />{r.paletes > MAX_PALETES ? "conferir" : r.paletes}</span></td>
               <td><span className={r.refeita ? "ref" : "ok"}><svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="9" />{r.refeita ? <path d="M12.6 7A4 4 0 1 0 13 9.6M13 4.6V7.2h-2.6" /> : <path d="M5 9.3l2.7 2.7L13 6.6" />}</svg>{r.refeita ? "Refeita" : "De primeira"}</span></td>
             </tr>
           ))}
