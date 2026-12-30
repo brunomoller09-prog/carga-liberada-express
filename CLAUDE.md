@@ -18,6 +18,7 @@ SUPABASE_SERVICE_ROLE_KEY (só servidor), NITRO_PRESET. Nunca commitar `.env`.
 ## Como funciona
 - `src/routes/index.tsx`: formulário. Códigos de barras só por scanner (digitação bloqueada). Chave NF-e de 44 dígitos:
   série = índice 22–25, NF = índice 27–34 (7 dígitos). Notas 1–3 vão para nf_1..3/serie_1..3; da 4ª em diante vão em `notas_extras` (jsonb). Máx. 20.
+- `src/lib/opcoes.functions.ts`: listas de transportadora, motorista e conferente, lidas da tabela `opcoes_liberacao` (editável no Supabase, sem deploy). NÃO colocar nomes de pessoas no código: o repositório é público. "Outro" abre digitação.
 - `src/components/ComprovanteLogistico.tsx`: documento oficial LG-SC.FO.030 (impressão). NÃO alterar o layout sem o Bruno pedir.
 - `src/routes/historico.tsx`: histórico com senha (filtros, paginação, CSV). `historico-senha.tsx`: tela de senha.
 - `src/lib/gate.functions.ts`: sessão por cookie (2h) + senha. `releases.functions.ts`: lê com service role (limite 2000).

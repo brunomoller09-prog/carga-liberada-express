@@ -2,9 +2,12 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { ComprovanteLogistico, type ComprovanteData } from "@/components/ComprovanteLogistico";
+import { listOpcoes, type Opcoes } from "@/lib/opcoes.functions";
 import britaniaLogo from "@/assets/britania-logo.jpg";
 
 export const Route = createFileRoute("/")({
+  // Carrega as listas de nomes no servidor antes de mostrar o formulário.
+  loader: () => listOpcoes(),
   component: LiberacaoCarga,
 });
 
@@ -54,10 +57,27 @@ function formatarPlaca(v: string) {
   return `${clean.slice(0, 3)}-${clean.slice(3)}`;
 }
 
+// Compara nomes ignorando acento, maiúscula e espaço sobrando.
+function chaveNome(v: string) {
+  return v.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
+}
+
+// Nome digitado em "Outro": precisa ter letras e não pode ter números
+// (evita código de barras ou lacre bipado no campo errado).
+function nomeValido(v: string) {
+  return !/\d/.test(v) && /\p{L}.*\p{L}/u.test(v);
+}
+
+// Padroniza o que vai para o banco; se o nome digitado já existe na lista, usa o da lista.
+function padronizarNome(v: string, opcoes: string[]) {
+  return opcoes.find((o) => chaveNome(o) === chaveNome(v)) ?? v.toUpperCase().replace(/\s+/g, " ").trim();
+}
+
 type Registro = ComprovanteData;
 type Aviso = { tipo: "ok" | "erro"; texto: string } | null;
 
 function LiberacaoCarga() {
+  const opcoes = Route.useLoaderData();
   const [destino, setDestino] = useState("");
   const [endereco, setEndereco] = useState("");
   // Códigos de barras já lidos (cada um = uma nota fiscal), na ordem da leitura.
@@ -80,7 +100,7 @@ function LiberacaoCarga() {
   useEffect(() => {
     try {
       const salvo = window.localStorage.getItem(CHAVE_CONFERENTE);
-      if (salvo) setConferente(salvo);
+      if (salvo) setConferente(padronizarNome(salvo, opcoes.conferentes));
     } catch {
       /* navegador sem armazenamento: segue sem preencher */
     }
@@ -92,8 +112,15 @@ function LiberacaoCarga() {
   // O que ainda falta para poder finalizar (mostrado no painel lateral).
   // Placa completa = 7 letras/números (ABC1D23 ou ABC1234), sem contar o hífen.
   const placaOk = (p: string) => p.replace(/[^A-Z0-9]/g, "").length === 7;
-  const veiculoOk = placaOk(placaCavalo) && placaOk(placaBau) && !!motorista.trim() && !!transportadora.trim();
-  const cargaOk = Number(paletes) > 0 && !!lacre1.trim() && !!conferente.trim();
+  // Erro comum: digitar a transportadora no campo do motorista.
+  const motoristaEhTransportadora =
+    opcoes.transportadoras.some((t) => chaveNome(t) === chaveNome(motorista)) ||
+    (!!motorista && chaveNome(motorista) === chaveNome(transportadora));
+  const motoristaOk = nomeValido(motorista) && !motoristaEhTransportadora;
+  const veiculoOk = placaOk(placaCavalo) && placaOk(placaBau) && motoristaOk && nomeValido(transportadora);
+  const cargaOk = Number(paletes) > 0 && !!lacre1.trim() && nomeValido(conferente);
+
+  const motoristasDaTransportadora = nomesDeMotoristas(opcoes, transportadora);
 
   // TODOS os campos são obrigatórios. Esta lista aparece no painel lateral
   // e o botão Finalizar só libera quando tudo estiver preenchido.
@@ -102,11 +129,11 @@ function LiberacaoCarga() {
     { ok: cbs.length > 0, texto: "Pelo menos uma nota fiscal" },
     { ok: placaOk(placaCavalo), texto: "Placa do cavalo" },
     { ok: placaOk(placaBau), texto: "Placa do baú" },
-    { ok: !!motorista.trim(), texto: "Motorista" },
-    { ok: !!transportadora.trim(), texto: "Transportadora" },
+    { ok: nomeValido(transportadora), texto: "Transportadora" },
+    { ok: motoristaOk, texto: "Motorista" },
     { ok: Number(paletes) > 0, texto: "Paletes" },
     { ok: !!lacre1.trim(), texto: "Lacre" },
-    { ok: !!conferente.trim(), texto: "Conferente" },
+    { ok: nomeValido(conferente), texto: "Conferente" },
   ];
   const podeFinalizar = pendencias.every((p) => p.ok);
 
@@ -114,6 +141,13 @@ function LiberacaoCarga() {
     setDestino(v);
     const found = DESTINOS.find((d) => d.value === v);
     setEndereco(v === "TERCEIRO" ? "" : found?.endereco ?? "");
+  }
+
+  // Trocar a transportadora limpa o motorista se ele não for dela.
+  function handleTransportadora(v: string) {
+    setTransportadora(v);
+    const lista = nomesDeMotoristas(opcoes, v);
+    setMotorista((m) => (lista.includes(m) ? m : ""));
   }
 
   // Chamado pela estação de leitura quando um código completo (44 dígitos) é lido.
@@ -154,6 +188,10 @@ function LiberacaoCarga() {
       return;
     }
 
+    const transportadoraFinal = padronizarNome(transportadora, opcoes.transportadoras);
+    const motoristaFinal = padronizarNome(motorista, motoristasDaTransportadora);
+    const conferenteFinal = padronizarNome(conferente, opcoes.conferentes);
+
     setSaving(true);
     const agora = new Date();
     const idCarga = gerarIdCarga(agora);
@@ -178,9 +216,9 @@ function LiberacaoCarga() {
       nf_3: notas[2]?.nf || null, serie_3: notas[2]?.serie || null,
       placa_cavalo: placaCavalo || null,
       placa_bau: placaBau || null,
-      motorista: motorista.trim() || null,
-      transportadora: transportadora.trim() || null,
-      conferente: conferente.trim(),
+      motorista: motoristaFinal,
+      transportadora: transportadoraFinal,
+      conferente: conferenteFinal,
       lacre_1: lacre1.trim() || null,
       lacre_2: null,
       lacre_3: null,
@@ -203,7 +241,7 @@ function LiberacaoCarga() {
     }
 
     try {
-      window.localStorage.setItem(CHAVE_CONFERENTE, conferente.trim());
+      window.localStorage.setItem(CHAVE_CONFERENTE, conferenteFinal);
     } catch {
       /* ignora */
     }
@@ -215,8 +253,8 @@ function LiberacaoCarga() {
       nf2: notas[1]?.nf ?? "", serie2: notas[1]?.serie ?? "",
       nf3: notas[2]?.nf ?? "", serie3: notas[2]?.serie ?? "",
       notasExtras: extras.map((n) => ({ nf: n.nf, serie: n.serie })),
-      placaCavalo, placaBau, motorista, transportadora,
-      conferente: conferente.trim(),
+      placaCavalo, placaBau, motorista: motoristaFinal, transportadora: transportadoraFinal,
+      conferente: conferenteFinal,
       lacre1,
       paletes, observacoes: "",
     });
@@ -312,12 +350,23 @@ function LiberacaoCarga() {
                     <input value={placaBau} onChange={(e) => setPlacaBau(formatarPlaca(e.target.value))}
                       className="lb-input lb-placa" maxLength={8} placeholder="ABC-1D23" autoComplete="off" />
                   </Campo>
-                  <Campo rotulo="Motorista">
-                    <input value={motorista} onChange={(e) => setMotorista(e.target.value)} className="lb-input" placeholder="Nome completo" />
-                  </Campo>
-                  <Campo rotulo="Transportadora">
-                    <input value={transportadora} onChange={(e) => setTransportadora(e.target.value)} className="lb-input" />
-                  </Campo>
+                  <SeletorNome
+                    rotulo="Transportadora"
+                    opcoes={opcoes.transportadoras}
+                    valor={transportadora}
+                    onChange={handleTransportadora}
+                    dicaOutro="Nome da transportadora"
+                  />
+                  <SeletorNome
+                    key={!transportadora ? "sem" : opcoes.transportadoras.includes(transportadora) ? transportadora : "outra"}
+                    rotulo="Motorista"
+                    opcoes={motoristasDaTransportadora}
+                    valor={motorista}
+                    onChange={setMotorista}
+                    erro={motoristaEhTransportadora ? "Esse é o nome da transportadora. Digite o do motorista." : undefined}
+                    dicaOutro="Nome e sobrenome"
+                    bloqueado={opcoes.transportadoras.length > 0 && !transportadora ? "Escolha a transportadora primeiro" : undefined}
+                  />
                 </div>
               </Etapa>
 
@@ -329,9 +378,13 @@ function LiberacaoCarga() {
                   <Campo rotulo="Lacre">
                     <input value={lacre1} onChange={(e) => setLacre1(e.target.value)} className="lb-input" inputMode="numeric" autoComplete="off" />
                   </Campo>
-                  <Campo rotulo="Conferente">
-                    <input value={conferente} onChange={(e) => setConferente(e.target.value)} className="lb-input" autoComplete="name" />
-                  </Campo>
+                  <SeletorNome
+                    rotulo="Conferente"
+                    opcoes={opcoes.conferentes}
+                    valor={conferente}
+                    onChange={setConferente}
+                    dicaOutro="Nome e sobrenome"
+                  />
                 </div>
               </Etapa>
             </div>
@@ -409,6 +462,75 @@ function Campo({ rotulo, obrigatorio, children }: { rotulo: string; obrigatorio?
       </span>
       {children}
     </label>
+  );
+}
+
+// Motoristas da transportadora escolhida. Se ela não tiver nenhum cadastrado
+// (ou for "Outro"), mostra todos.
+function nomesDeMotoristas(opcoes: Opcoes, transportadora: string) {
+  const dela = opcoes.motoristas.filter((m) => !m.transportadora || m.transportadora === transportadora);
+  return [...new Set((dela.length ? dela : opcoes.motoristas).map((m) => m.nome))];
+}
+
+const OUTRO = "__outro__";
+
+// Lista de seleção com a opção "Outro", que abre um campo para digitar.
+// Se a lista vier vazia (falha ao carregar), vira direto um campo de texto.
+function SeletorNome({
+  rotulo, opcoes, valor, onChange, dicaOutro, bloqueado, erro,
+}: {
+  rotulo: string; opcoes: string[]; valor: string; onChange: (v: string) => void; dicaOutro: string; bloqueado?: string; erro?: string;
+}) {
+  const [outro, setOutro] = useState(false);
+  const semLista = opcoes.length === 0;
+  const naLista = opcoes.includes(valor);
+  // Valor fora da lista (ex.: conferente lembrado) também abre em "Outro".
+  const digitando = semLista || outro || (!!valor && !naLista);
+  const invalido = digitando && !!valor.trim() && !nomeValido(valor);
+
+  if (bloqueado) {
+    return (
+      <Campo rotulo={rotulo}>
+        <select className="lb-input lb-select" disabled><option>{bloqueado}</option></select>
+      </Campo>
+    );
+  }
+
+  return (
+    <div>
+      {!semLista && (
+        <Campo rotulo={rotulo}>
+          <select
+            className="lb-input lb-select"
+            value={digitando ? OUTRO : valor}
+            onChange={(e) => {
+              const v = e.target.value;
+              setOutro(v === OUTRO);
+              onChange(v === OUTRO ? "" : v);
+            }}
+          >
+            <option value="">Selecione</option>
+            {opcoes.map((o) => <option key={o} value={o}>{o}</option>)}
+            <option value={OUTRO}>Outro (digitar)</option>
+          </select>
+        </Campo>
+      )}
+      {digitando && (
+        <label className={semLista ? "block" : "mt-2 block"}>
+          <span className={semLista ? "lb-rotulo" : "sr-only"}>{semLista ? rotulo : `${rotulo}: outro nome`}</span>
+          <input
+            value={valor}
+            onChange={(e) => { setOutro(true); onChange(e.target.value.toUpperCase()); }}
+            autoFocus={outro && !valor}
+            className="lb-input"
+            placeholder={dicaOutro}
+            maxLength={60}
+            autoComplete="off"
+          />
+          {(erro || invalido) && <span className="lb-campo-erro">{erro ?? "Digite só o nome, sem números."}</span>}
+        </label>
+      )}
+    </div>
   );
 }
 
@@ -694,6 +816,10 @@ const ESTILOS = `
 .lb-input:hover { border-color: #B8C5D3; }
 .lb-input:focus { border-color: var(--azul); outline: none; box-shadow: 0 0 0 3px rgba(13,59,107,.14); }
 .lb-endereco-fixo { background: var(--papel); border-radius: 8px; padding: 10px 12px; font-size: 15px; color: var(--tinta); line-height: 1.35; }
+.lb-select { appearance: none; padding-right: 36px; cursor: pointer;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%230D3B6B' stroke-width='2'%3E%3Cpath d='M1 1l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 14px center; }
+.lb-select:disabled { background-color: var(--papel); color: var(--cinza); cursor: not-allowed; }
+.lb-campo-erro { display: block; margin-top: 4px; font-size: 13px; font-weight: 600; color: var(--vermelho); }
 .lb-placa { font-family: "Barlow Condensed", sans-serif; font-weight: 600; font-size: 19px; letter-spacing: 1.5px; text-transform: uppercase; }
 
 .lb-destino { height: 52px; border: 1.5px solid var(--linha); border-radius: 8px; background: #fff;
