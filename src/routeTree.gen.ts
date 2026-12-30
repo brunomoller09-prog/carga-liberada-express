@@ -9,11 +9,17 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as PainelRouteImport } from './routes/painel'
 import { Route as InstalarRouteImport } from './routes/instalar'
 import { Route as HistoricoSenhaRouteImport } from './routes/historico-senha'
 import { Route as HistoricoRouteImport } from './routes/historico'
 import { Route as IndexRouteImport } from './routes/index'
 
+const PainelRoute = PainelRouteImport.update({
+  id: '/painel',
+  path: '/painel',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const InstalarRoute = InstalarRouteImport.update({
   id: '/instalar',
   path: '/instalar',
@@ -40,12 +46,14 @@ export interface FileRoutesByFullPath {
   '/historico': typeof HistoricoRoute
   '/historico-senha': typeof HistoricoSenhaRoute
   '/instalar': typeof InstalarRoute
+  '/painel': typeof PainelRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/historico': typeof HistoricoRoute
   '/historico-senha': typeof HistoricoSenhaRoute
   '/instalar': typeof InstalarRoute
+  '/painel': typeof PainelRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -53,13 +61,20 @@ export interface FileRoutesById {
   '/historico': typeof HistoricoRoute
   '/historico-senha': typeof HistoricoSenhaRoute
   '/instalar': typeof InstalarRoute
+  '/painel': typeof PainelRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/historico' | '/historico-senha' | '/instalar'
+  fullPaths: '/' | '/historico' | '/historico-senha' | '/instalar' | '/painel'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/historico' | '/historico-senha' | '/instalar'
-  id: '__root__' | '/' | '/historico' | '/historico-senha' | '/instalar'
+  to: '/' | '/historico' | '/historico-senha' | '/instalar' | '/painel'
+  id:
+    | '__root__'
+    | '/'
+    | '/historico'
+    | '/historico-senha'
+    | '/instalar'
+    | '/painel'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -67,10 +82,18 @@ export interface RootRouteChildren {
   HistoricoRoute: typeof HistoricoRoute
   HistoricoSenhaRoute: typeof HistoricoSenhaRoute
   InstalarRoute: typeof InstalarRoute
+  PainelRoute: typeof PainelRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/painel': {
+      id: '/painel'
+      path: '/painel'
+      fullPath: '/painel'
+      preLoaderRoute: typeof PainelRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/instalar': {
       id: '/instalar'
       path: '/instalar'
@@ -107,6 +130,7 @@ const rootRouteChildren: RootRouteChildren = {
   HistoricoRoute: HistoricoRoute,
   HistoricoSenhaRoute: HistoricoSenhaRoute,
   InstalarRoute: InstalarRoute,
+  PainelRoute: PainelRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

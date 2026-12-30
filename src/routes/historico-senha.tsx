@@ -9,10 +9,12 @@ import logoAsset from "@/assets/logo-liberacao-carga.png.asset.json";
 // "/historico-senha" — ela é sempre a primeira parada antes de
 // "/historico" em si.
 export const Route = createFileRoute("/historico-senha")({
-  // Se já está desbloqueado, pula direto para o histórico.
-  beforeLoad: async () => {
+  // "?ir=painel": depois da senha, volta para o painel em vez do histórico.
+  validateSearch: (s: Record<string, unknown>): { ir?: "painel" } => (s.ir === "painel" ? { ir: "painel" } : {}),
+  // Se já está desbloqueado, pula direto para o histórico (ou painel).
+  beforeLoad: async ({ search }) => {
     const { unlocked } = await isHistoricoUnlocked();
-    if (unlocked) throw redirect({ to: "/historico" });
+    if (unlocked) throw redirect({ to: search.ir ? "/painel" : "/historico" });
   },
   component: SenhaPage,
     // Configura o <title> da aba do navegador e as meta-tags usadas
@@ -29,6 +31,8 @@ export const Route = createFileRoute("/historico-senha")({
 
 function SenhaPage() {
   const router = useRouter();
+  const { ir } = Route.useSearch();
+  const [destino] = useState(ir ? ("/painel" as const) : ("/historico" as const));
    // "Empacota" a função de servidor unlockHistorico (definida em
   // gate.functions.ts) para poder ser chamada aqui do navegador,
   // como se fosse uma função JavaScript comum.
@@ -51,7 +55,7 @@ function SenhaPage() {
     // HISTORICO_PASSWORD (ver gate.functions.ts) e devolve {ok: true/false}.
     const { ok } = await unlock({ data: { password } });
     setEnviando(false);
-    if (ok) await router.navigate({ to: "/historico" });
+    if (ok) await router.navigate({ to: destino });
     else setErro(true);
   }
 
