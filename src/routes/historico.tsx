@@ -2,6 +2,7 @@ import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-rout
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listCargoReleases } from "@/lib/releases.functions";
 import { ComprovanteLogistico, type ComprovanteData } from "@/components/ComprovanteLogistico";
+import { PainelMes } from "@/components/PainelMes";
 import { isHistoricoUnlocked, lockHistorico } from "@/lib/gate.functions";
 
 
@@ -78,6 +79,7 @@ function HistoricoPage() {
   const [ate, setAte] = useState("");
   const [pagina, setPagina] = useState(1);
   const [saindo, setSaindo] = useState(false);
+  const [vista, setVista] = useState<"lista" | "painel">("lista");
 
   // Sair: apaga a sessão no servidor e volta para a tela de senha.
   // "replace" evita que o botão Voltar do navegador reabra o histórico.
@@ -106,6 +108,10 @@ function HistoricoPage() {
       if (timer.current) clearTimeout(timer.current);
     };
   }, [sair]);
+
+  const sessaoExpirada = useCallback(() => {
+    void router.navigate({ to: "/historico-senha", replace: true });
+  }, [router]);
 
   function toComprovante(r: Row): ComprovanteData {
     return {
@@ -259,7 +265,24 @@ function HistoricoPage() {
         </div>
       </header>
 
-      <main className="no-print mx-auto max-w-5xl px-6 py-8">
+      <main className="no-print mx-auto max-w-5xl px-4 py-6 sm:px-6 sm:py-8">
+        <div className="mb-4 flex w-max gap-1 rounded-lg border border-border bg-white p-1" role="tablist" aria-label="Visualização do histórico">
+          {([["lista", "Lista"], ["painel", "Painel do mês"]] as const).map(([v, nome]) => (
+            <button
+              key={v}
+              type="button"
+              role="tab"
+              aria-selected={vista === v}
+              onClick={() => setVista(v)}
+              className={`rounded-md px-4 py-2 text-sm font-semibold ${vista === v ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"}`}
+            >
+              {nome}
+            </button>
+          ))}
+        </div>
+
+        {vista === "painel" ? <PainelMes onSessaoExpirada={sessaoExpirada} /> : (
+        <>
         <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Card titulo="Liberações" valor={resumo.total} />
           <Card titulo="Hoje" valor={resumo.hoje} />
@@ -429,6 +452,8 @@ function HistoricoPage() {
           <p className="mt-3 text-xs text-muted-foreground">
             Mostrando as 2000 liberações mais recentes. Use o filtro de datas ou exporte para ver períodos anteriores.
           </p>
+        )}
+        </>
         )}
       </main>
     </div>
