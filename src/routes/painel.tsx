@@ -33,6 +33,8 @@ const TURNOS = [
   { nome: "Turno B", sub: "resto do dia, com o turno C" },
 ];
 const turnoDe = (dia: number, min: number) => TURNOS[min >= 300 && min < (dia >= NOVA_ESCALA ? 834 : 870) ? 0 : 1].nome;
+const CORES = ["#4C93E8", "#2FC6B4", "#A98BFA"];
+const COR_OUTRAS = "#6F8DB5";
 const ABAS = ["Visão geral", "Destinos e correções", "Detalhe das liberações"];
 
 const num = (n: number) => n.toLocaleString("pt-BR");
@@ -67,6 +69,8 @@ function PainelPage() {
   const [atualizado, setAtualizado] = useState("");
   const [erro, setErro] = useState(false);
   const versao = useRef("");
+  const quantas = useRef(0);
+  const [nova, setNova] = useState<Reg | null>(null);
   const [filtros, setFiltros] = useState<Filtros>(SEM_FILTRO);
   const [aba, setAba] = useState(0);
 
@@ -79,7 +83,10 @@ function PainelPage() {
       }
       if (r.situacao === "ok") {
         versao.current = r.pacote.versao;
-        setRegs(abrirPacote(r.pacote));
+        const rs = abrirPacote(r.pacote);
+        if (quantas.current && rs.length > quantas.current) setNova(rs[rs.length - 1]);
+        quantas.current = rs.length;
+        setRegs(rs);
       }
       setAtualizado(new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }));
       setErro(false);
@@ -97,12 +104,25 @@ function PainelPage() {
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", visivel); };
   }, [carregar]);
 
+  // O aviso de liberação nova some sozinho.
+  useEffect(() => {
+    if (!nova) return;
+    const t = setTimeout(() => setNova(null), 9000);
+    return () => clearTimeout(t);
+  }, [nova]);
+
   const filtrar = useCallback((menos?: Dim) => (regs ?? []).filter((r) =>
     (Object.keys(filtros) as Dim[]).every((d) => d === menos || !filtros[d] || r[d] === filtros[d])), [regs, filtros]);
   const lista = useMemo(() => filtrar(), [filtrar]);
   const alternar = (d: Dim, v: string) => setFiltros((f) => ({ ...f, [d]: f[d] === v ? "" : v }));
 
   const meses = useMemo(() => [...new Set((regs ?? []).map((r) => r.mes))].sort().reverse(), [regs]);
+  // Cor fixa por transportadora (as 3 maiores), para não mudar quando filtra.
+  const cores = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of regs ?? []) m.set(r.transp, (m.get(r.transp) ?? 0) + 1);
+    return new Map([...m].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([t], i) => [t, CORES[i]]));
+  }, [regs]);
   const transps = useMemo(() => [...new Set((regs ?? []).map((r) => r.transp))].sort(), [regs]);
 
   const [dica, setDica] = useState<{ x: number; y: number; texto: string } | null>(null);
@@ -148,9 +168,9 @@ function PainelPage() {
         ) : lista.length === 0 && aba !== 2 ? (
           <p className="pn-aviso">Nenhuma liberação com esses filtros. <button type="button" onClick={() => setFiltros(SEM_FILTRO)}>Limpar filtros</button></p>
         ) : aba === 0 ? (
-          <VisaoGeral lista={lista} filtros={filtros} filtrar={filtrar} alternar={alternar} />
+          <VisaoGeral lista={lista} filtros={filtros} filtrar={filtrar} alternar={alternar} cores={cores} />
         ) : aba === 1 ? (
-          <Correcoes lista={lista} filtros={filtros} filtrar={filtrar} alternar={alternar} />
+          <Correcoes lista={lista} filtros={filtros} filtrar={filtrar} alternar={alternar} cores={cores} />
         ) : (
           <Detalhe lista={lista} />
         )}
@@ -164,15 +184,16 @@ function PainelPage() {
           <span className="pn-vivo">{erro && regs ? "Sem conexão, tentando de novo" : "Ao vivo"}{atualizado && ` · atualizado às ${atualizado}`} <Link to="/historico">Voltar ao histórico</Link></span>
         </div>
       </footer>
+      <div role="status">{nova && <div className="pn-nova"><i />Nova liberação: {nova.placa}, {nova.transp} para {nova.destino}, {num(nova.paletes)} paletes</div>}</div>
       {dica && <div className="pn-dica" style={{ left: dica.x, top: dica.y }}>{dica.texto}</div>}
     </div>
   );
 }
 
-type AbaProps = { lista: Reg[]; filtros: Filtros; filtrar: (menos?: Dim) => Reg[]; alternar: (d: Dim, v: string) => void };
+type AbaProps = { lista: Reg[]; filtros: Filtros; filtrar: (menos?: Dim) => Reg[]; alternar: (d: Dim, v: string) => void; cores: Map<string, string> };
 
 /* ---------- visão geral ---------- */
-function VisaoGeral({ lista, filtros, filtrar, alternar }: AbaProps) {
+function VisaoGeral({ lista, filtros, filtrar, alternar, cores }: AbaProps) {
   const total = lista.length;
   const refeitas = lista.filter((r) => r.refeita).length;
   const dias = new Set(lista.map((r) => r.dia)).size;
@@ -181,56 +202,59 @@ function VisaoGeral({ lista, filtros, filtrar, alternar }: AbaProps) {
   const semPaletes = lista.filter((r) => !r.paletes).length;
   const demais = lista.filter((r) => r.paletes > MAX_PALETES).length;
   const certas = total ? ((total - refeitas) / total) * 100 : 0;
-  const ultimas = useMemo(() => [...lista].reverse().slice(0, 60), [lista]);
 
-  // Com um mês escolhido, uma coluna por dia; sem mês, uma por mês.
-  const colunas = useMemo<Coluna[]>(() => {
-    if (!filtros.mes) {
-      return [...new Set(lista.map((r) => r.mes))].sort().map((m) => {
-        const rs = lista.filter((r) => r.mes === m);
-        const ref = rs.filter((r) => r.refeita).length;
-        return { chave: m, rotulo: maiuscula(MESES[Number(m.slice(5)) - 1]), a: rs.length - ref, b: ref, dica: nomeMes(m) };
-      });
+  // Com um mês escolhido, um ponto por dia; sem mês, um por semana (seg a dom).
+  const pontos = useMemo<Ponto[]>(() => {
+    const passo = filtros.mes ? 1 : 7;
+    const grupo = (dia: number) => (passo === 1 ? dia : dia - ((dia + 3) % 7));
+    const m = new Map<number, Ponto>();
+    const ini = filtros.mes ? Date.parse(`${filtros.mes}-01T00:00:00Z`) / 86_400_000 : grupo(lista[0].dia);
+    for (let d = ini; d <= lista[lista.length - 1].dia; d += passo) m.set(d, { dia: d, n: 0, ref: 0 });
+    for (const r of lista) {
+      const q = m.get(grupo(r.dia))!;
+      q.n++;
+      if (r.refeita) q.ref++;
     }
-    const [a, m] = filtros.mes.split("-").map(Number);
-    return Array.from({ length: new Date(Date.UTC(a, m, 0)).getUTCDate() }, (_, i) => {
-      const rs = lista.filter((r) => data(r.dia).getUTCDate() === i + 1);
-      const ref = rs.filter((r) => r.refeita).length;
-      return { chave: String(i + 1), rotulo: String(i + 1), a: rs.length - ref, b: ref, dica: `${pad(i + 1)}/${pad(m)}` };
-    });
+    return [...m.values()];
   }, [lista, filtros.mes]);
+
+  const porTransp = contar(filtrar("transp"), "transp");
+  const maiores = porTransp.filter((t) => cores.has(t.nome));
+  const outras = porTransp.filter((t) => !cores.has(t.nome));
+  const fatias: Fatia[] = maiores.map((t) => ({ ...t, cor: cores.get(t.nome)! }));
+  if (outras.length === 1) fatias.push({ ...outras[0], cor: COR_OUTRAS });
+  else if (outras.length) fatias.push({ nome: "Outras", n: outras.reduce((s, o) => s + o.n, 0), cor: COR_OUTRAS, sub: `${outras.length} com poucas cargas`, dica: outras.map((o) => `${o.nome} ${num(o.n)}`).join(", ") });
 
   return (
     <div className="pn-geral">
       <div className="pn-kpis">
-        <div className="pn-card pn-kpi pn-kpi1">
-          <h2>Liberações</h2><b>{num(total)}</b>
-          <small>{num(refeitas)} {refeitas === 1 ? "foi refeita" : "foram refeitas"}</small>
-          <Mini valores={colunas.map((c) => c.a + c.b)} />
-        </div>
-        <div className="pn-card pn-kpi"><h2>Notas fiscais</h2><b>{num(notas)}</b><small>cada nota conta uma vez</small></div>
-        <div className="pn-card pn-kpi"><h2>Paletes</h2><b>{num(paletes)}</b><small>{demais ? `${num(demais)} para conferir: mais de ${MAX_PALETES}` : semPaletes ? `${num(semPaletes)} ${semPaletes === 1 ? "carga" : "cargas"} com zero` : `${dec(paletes / total)} por carga`}</small></div>
-        <div className="pn-card pn-kpi">
-          <h2>Certas de primeira</h2><b>{dec(certas)}<i>%</i></b><small>{num(total - refeitas)} de {num(total)}</small>
-          <Anel valor={certas} />
-        </div>
-        <div className="pn-card pn-kpi"><h2>Média por dia</h2><b>{dec(total / dias)}</b><small>em {num(dias)} {dias === 1 ? "dia" : "dias"} com carga</small></div>
+        <div className="pn-kpi pn-kpi1"><h2>Liberações</h2><b><Conta v={total} /></b><small>{num(refeitas)} {refeitas === 1 ? "foi refeita" : "foram refeitas"}</small></div>
+        <div className="pn-kpi"><h2>Notas fiscais</h2><b><Conta v={notas} /></b><small>cada nota conta uma vez</small></div>
+        <div className="pn-kpi"><h2>Paletes</h2><b><Conta v={paletes} /></b><small>{demais ? `${num(demais)} para conferir: mais de ${MAX_PALETES}` : semPaletes ? `${num(semPaletes)} ${semPaletes === 1 ? "carga" : "cargas"} com zero` : `${dec(paletes / total)} por carga`}</small></div>
+        <div className="pn-kpi"><h2>Média por dia</h2><b><Conta v={total / dias} casas /></b><small>em {num(dias)} {dias === 1 ? "dia" : "dias"} com carga</small></div>
+        <div className="pn-kpi pn-kpiAnel"><Anel valor={certas} /><div><h2>Certas de primeira</h2><b><Conta v={certas} casas /><i>%</i></b><small>{num(total - refeitas)} de {num(total)}</small></div></div>
       </div>
 
-      <Cartao titulo={filtros.mes ? "Liberações por dia" : "Liberações por mês"} sub={filtros.mes ? undefined : "clique no mês para ver os dias"} lado={<Legenda />}>
-        <Colunas itens={colunas} aoClicar={filtros.mes ? undefined : (c) => alternar("mes", c)} />
+      <Cartao titulo="Ritmo das liberações" sub={filtros.mes ? "por dia" : "por semana, clique para abrir o mês"} lado={<span className="pn-leg"><i className="azul" />Total<i className="amb" />Refeitas</span>}>
+        <Curva pontos={pontos} semanal={!filtros.mes} aoClicar={filtros.mes ? undefined : (mes) => alternar("mes", mes)} />
       </Cartao>
-      <Cartao titulo="Liberações por transportadora">
-        <Barras regs={filtrar("transp")} dim="transp" filtros={filtros} alternar={alternar} />
+      <Cartao titulo="Transportadoras">
+        <Rosca fatias={fatias} escolhida={filtros.transp} aoClicar={(n) => alternar("transp", n)} centro="liberações" />
       </Cartao>
-      <Cartao titulo="Últimas liberações" lado={<span>{num(ultimas.length)} mais recentes</span>}>
-        <Tabela regs={ultimas} />
+      <Cartao titulo="Para onde as cargas vão" sub="clique para filtrar">
+        <Fluxo lista={lista} cores={cores} alternar={alternar} />
       </Cartao>
-      <Cartao titulo="Paletes expedidos" sub="acumulado">
-        <Acumulado lista={lista} />
+      <Cartao titulo="Relógio do dia" sub="hora da liberação" lado={<Legenda />}>
+        <Relogio lista={lista} />
       </Cartao>
     </div>
   );
+}
+
+function contar(regs: Reg[], dim: "transp" | "destino" | "turno") {
+  const m = new Map<string, number>();
+  for (const r of regs) m.set(r[dim], (m.get(r[dim]) ?? 0) + 1);
+  return [...m].map(([nome, n]) => ({ nome, n })).sort((a, b) => b.n - a.n);
 }
 
 /* ---------- destinos e correções ---------- */
@@ -238,11 +262,8 @@ function Correcoes({ lista, filtros, filtrar, alternar }: AbaProps) {
   const refeitas = lista.filter((r) => r.refeita);
   const motivos = MOTIVOS.map((nome, i) => ({ nome, n: refeitas.filter((r) => r.motivos & (1 << i)).length }))
     .filter((m) => m.n).sort((a, b) => b.n - a.n);
-  const horas = Array.from({ length: 24 }, (_, h) => {
-    const rs = lista.filter((r) => r.hora === h);
-    const ref = rs.filter((r) => r.refeita).length;
-    return { chave: String(h), rotulo: `${h}h`, a: rs.length - ref, b: ref, dica: `Das ${h}h às ${h + 1}h` };
-  });
+  const turnos = contar(filtrar("turno"), "turno");
+  const fatias = TURNOS.map((t, i) => ({ nome: t.nome, sub: t.sub, n: turnos.find((x) => x.nome === t.nome)?.n ?? 0, cor: [CORES[0], CORES[2]][i] }));
   return (
     <div className="pn-quatro">
       <Cartao titulo="Liberações por destino"><Barras regs={filtrar("destino")} dim="destino" filtros={filtros} alternar={alternar} /></Cartao>
@@ -255,8 +276,8 @@ function Correcoes({ lista, filtros, filtrar, alternar }: AbaProps) {
           ))}</div>
         )}
       </Cartao>
-      <Cartao titulo="Movimento por hora" sub="hora em que a liberação foi feita" lado={<Legenda />}><Colunas itens={horas} /></Cartao>
-      <Cartao titulo="Liberações por turno"><Barras regs={filtrar("turno")} dim="turno" filtros={filtros} alternar={alternar} /></Cartao>
+      <Cartao titulo="Paletes expedidos" sub="acumulado"><Acumulado lista={lista} /></Cartao>
+      <Cartao titulo="Turnos"><Rosca fatias={fatias} escolhida={filtros.turno} aoClicar={(n) => alternar("turno", n)} centro="liberações" /></Cartao>
     </div>
   );
 }
@@ -294,38 +315,262 @@ function Cartao({ titulo: t, sub, lado, children }: { titulo: string; sub?: stri
 
 const Legenda = () => <span className="pn-leg"><i className="azul" />De primeira<i className="amb" />Refeitas</span>;
 
+// Número que conta até o valor novo quando o filtro ou os dados mudam.
+const semMovimento = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function Conta({ v, casas }: { v: number; casas?: boolean }) {
+  const [mostra, setMostra] = useState(0);
+  const atual = useRef(0);
+  useEffect(() => {
+    const de = atual.current;
+    if (semMovimento()) { atual.current = v; setMostra(v); return; }
+    const t0 = performance.now();
+    let q = 0;
+    const anda = (t: number) => {
+      const f = Math.min(1, Math.max(0, (t - t0) / 700));
+      atual.current = f === 1 ? v : de + (v - de) * (1 - (1 - f) ** 3);
+      setMostra(atual.current);
+      if (f < 1) q = requestAnimationFrame(anda);
+    };
+    q = requestAnimationFrame(anda);
+    return () => cancelAnimationFrame(q);
+  }, [v]);
+  return <>{casas ? dec(mostra) : num(Math.round(mostra))}</>;
+}
+
 function Anel({ valor }: { valor: number }) {
-  const c = 2 * Math.PI * 18;
+  const c = 2 * Math.PI * 33;
   return (
-    <svg className="pn-anel" viewBox="0 0 46 46" aria-hidden="true">
-      <circle cx="23" cy="23" r="18" stroke="#C98A2B" /><circle cx="23" cy="23" r="18" stroke="#2FB57C" strokeDasharray={`${(valor / 100) * c} ${c}`} transform="rotate(-90 23 23)" />
+    <svg className="pn-anel" viewBox="0 0 80 80" aria-hidden="true">
+      <circle cx="40" cy="40" r="33" stroke="#E9A23B" />
+      <circle cx="40" cy="40" r="33" stroke="#2FB57C" className="sweep" strokeDasharray={`${(valor / 100) * c} ${c}`} transform="rotate(-90 40 40)" />
+      <path d="M28 41l8.5 8.5L53 32" stroke="#2FB57C" strokeWidth="5" />
     </svg>
   );
 }
 
-function Mini({ valores }: { valores: number[] }) {
-  if (valores.length < 2) return null;
-  const max = Math.max(...valores, 1);
-  const pts = valores.map((v, i) => [4 + (i / (valores.length - 1)) * 112, 40 - (v / max) * 34]);
+type Fatia = { nome: string; n: number; cor: string; sub?: string; dica?: string };
+function Rosca({ fatias, escolhida, aoClicar, centro }: { fatias: Fatia[]; escolhida: string; aoClicar: (nome: string) => void; centro: string }) {
+  const total = fatias.reduce((s, f) => s + f.n, 0);
+  const sel = fatias.find((f) => f.nome === escolhida);
+  const c = 2 * Math.PI * 78;
+  let antes = 0;
   return (
-    <svg className="pn-mini" viewBox="0 0 120 44" aria-hidden="true">
-      <polyline points={pts.map((p) => p.map((n) => n.toFixed(1)).join()).join(" ")} />
-      <circle cx={pts[pts.length - 1][0]} cy={pts[pts.length - 1][1]} r="3.5" />
-    </svg>
+    <div className="pn-rosca">
+      <svg viewBox="0 0 200 200" role="img" aria-label={fatias.map((f) => `${f.nome} ${pct(f.n, total)}`).join(", ")}>
+        {fatias.map((f) => {
+          const t = total ? (f.n / total) * c : 0;
+          const ini = antes;
+          antes += t;
+          return <circle key={f.nome} cx="100" cy="100" r="78" stroke={f.cor} className={`sweep ${sel && sel !== f ? "apagada" : ""}`} strokeWidth={sel === f ? 34 : 27}
+            strokeDasharray={`${Math.max(0, t - (t > 5 ? 3 : 0))} ${c}`} strokeDashoffset={-ini} transform="rotate(-90 100 100)" data-dica={`${f.nome}: ${num(f.n)} (${pct(f.n, total)})`} />;
+        })}
+        <text x="100" y="103" textAnchor="middle" className="grande"><Conta v={sel ? sel.n : total} /></text>
+        <text x="100" y="123" textAnchor="middle">{sel ? sel.nome : centro}</text>
+      </svg>
+      <ul>
+        {fatias.map((f) => {
+          const dentro = <><i style={{ background: f.cor }} /><span>{f.nome}{f.sub && <em>{f.sub}</em>}</span><b>{pct(f.n, total)}</b><small>{num(f.n)}</small></>;
+          return <li key={f.nome}>{f.nome === "Outras" ? <div data-dica={f.dica}>{dentro}</div> : <button type="button" aria-pressed={sel === f} className={sel && sel !== f ? "apagada" : ""} onClick={() => aoClicar(f.nome)}>{dentro}</button>}</li>;
+        })}
+      </ul>
+    </div>
   );
 }
 
-function Barras({ regs, dim, filtros, alternar }: { regs: Reg[]; dim: "transp" | "destino" | "turno"; filtros: Filtros; alternar: AbaProps["alternar"] }) {
+// Curva suave que nunca passa do valor real (interpolação monotônica).
+function suave(p: [number, number][]) {
+  if (p.length < 2) return p.length ? `M${p[0]}` : "";
+  const d = p.slice(1).map((q, i) => (q[1] - p[i][1]) / (q[0] - p[i][0]));
+  const m = p.map((_, i) => (i === 0 ? d[0] : i === p.length - 1 ? d[i - 1] : d[i - 1] * d[i] <= 0 ? 0 : (2 * d[i - 1] * d[i]) / (d[i - 1] + d[i])));
+  let s = `M${p[0][0].toFixed(1)},${p[0][1].toFixed(1)}`;
+  for (let i = 0; i < p.length - 1; i++) {
+    const h = (p[i + 1][0] - p[i][0]) / 3;
+    s += `C${[p[i][0] + h, p[i][1] + m[i] * h, p[i + 1][0] - h, p[i + 1][1] - m[i + 1] * h, ...p[i + 1]].map((v) => v.toFixed(1)).join()}`;
+  }
+  return s;
+}
+
+type Ponto = { dia: number; n: number; ref: number };
+function Curva({ pontos, semanal, aoClicar }: { pontos: Ponto[]; semanal: boolean; aoClicar?: (mes: string) => void }) {
+  const [ref, { w, h }] = useTamanho();
+  const maior = pontos.reduce((a, b) => (b.n > a.n ? b : a));
+  const { topo, marcas } = escala(maior.n);
+  const [E, D, C, B] = [42, 18, 26, 24];
+  const larg = Math.max(0, w - E - D);
+  const x = (i: number) => E + (pontos.length > 1 ? (i / (pontos.length - 1)) * larg : larg / 2);
+  const y = (v: number) => C + (1 - v / topo) * Math.max(0, h - C - B);
+  const vao = larg / Math.max(1, pontos.length - 1);
+  const linha = suave(pontos.map((p, i) => [x(i), y(p.n)]));
+  const linhaRef = suave(pontos.map((p, i) => [x(i), y(p.ref)]));
+  const fecha = `L${x(pontos.length - 1)},${y(0)}L${x(0)},${y(0)}Z`;
+  const cada = Math.max(1, Math.ceil(pontos.length / Math.max(1, larg / 62)));
+  const iMaior = pontos.indexOf(maior);
+  const mesDe = (dia: number) => new Date(dia * 86_400_000).toISOString().slice(0, 7);
+  // Muda quando os dados mudam, para a curva ser desenhada de novo.
+  const chave = `${pontos[0].dia}-${pontos.length}-${maior.n}`;
+  return (
+    <div ref={ref} className="pn-area">
+      {w > 0 && h > 0 && (
+        <svg width={w} height={h} role="group" aria-label={`Liberações por ${semanal ? "semana" : "dia"}`}>
+          <defs>
+            <linearGradient id="pnAzul" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#4C93E8" stopOpacity=".55" /><stop offset="1" stopColor="#4C93E8" stopOpacity="0" /></linearGradient>
+            <linearGradient id="pnAmb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#E9A23B" stopOpacity=".6" /><stop offset="1" stopColor="#E9A23B" stopOpacity=".05" /></linearGradient>
+          </defs>
+          {marcas.map((v) => <g key={v}><line x1={E} x2={w - D} y1={y(v)} y2={y(v)} className="gr" /><text x={E - 9} y={y(v) + 4} textAnchor="end">{curto(v)}</text></g>)}
+          <g key={chave}>
+            <path d={linha + fecha} fill="url(#pnAzul)" className="surge" />
+            <path d={linha} className="lin desenha" pathLength={1} />
+            <path d={linhaRef + fecha} fill="url(#pnAmb)" className="surge" />
+            <path d={linhaRef} className="lin linAmb desenha" pathLength={1} />
+          </g>
+          {pontos.map((p, i) => {
+            const abrir = aoClicar && (() => aoClicar(mesDe(i === pontos.length - 1 ? p.dia : p.dia + 3)));
+            return (
+              <g key={p.dia} className={`pto ${abrir ? "clicavel" : ""}`} onClick={abrir}
+                data-dica={`${semanal ? `${ddmm(p.dia)} a ${ddmm(p.dia + 6)}` : ddmm(p.dia)}: ${num(p.n)} ${p.n === 1 ? "liberação" : "liberações"}, ${num(p.ref)} ${p.ref === 1 ? "refeita" : "refeitas"}`}>
+                <rect x={x(i) - vao / 2} y={C} width={Math.max(6, vao)} height={Math.max(0, h - C)} className="alvo" />
+                <line x1={x(i)} x2={x(i)} y1={y(p.n)} y2={y(0)} className="guia" />
+                <circle cx={x(i)} cy={y(p.n)} r="5.5" className={i === iMaior ? "azul fixo" : "azul"} />
+                {i % cada === 0 && <text x={x(i)} y={h - 5} textAnchor="middle">{ddmm(p.dia)}</text>}
+              </g>
+            );
+          })}
+          <text x={Math.min(w - D - 40, Math.max(E + 40, x(iMaior)))} y={y(maior.n) - 11} textAnchor="middle" className="val">pico: {num(maior.n)}</text>
+        </svg>
+      )}
+    </div>
+  );
+}
+
+// Transportadora -> destino. A largura da faixa é a quantidade de cargas e os
+// pontinhos andando mostram o sentido (somem para quem desliga animações).
+function Fluxo({ lista, cores, alternar }: { lista: Reg[]; cores: Map<string, string>; alternar: AbaProps["alternar"] }) {
+  const [ref, { w, h }] = useTamanho();
+  const [parado] = useState(semMovimento);
+  const lado = (r: Reg) => (cores.has(r.transp) ? r.transp : "Outras");
+  const ligacoes = new Map<string, number>();
+  const esq = new Map<string, number>();
+  const dir = new Map<string, number>();
+  for (const r of lista) {
+    const e = lado(r);
+    esq.set(e, (esq.get(e) ?? 0) + 1);
+    dir.set(r.destino, (dir.get(r.destino) ?? 0) + 1);
+    ligacoes.set(`${e}|${r.destino}`, (ligacoes.get(`${e}|${r.destino}`) ?? 0) + 1);
+  }
+  const estreito = w < 520;
+  const [E, D] = estreito ? [116, 108] : [150, 150];
+  const montar = (m: Map<string, number>) => {
+    const ord = [...m].sort((a, b) => (a[0] === "Outras" ? 1 : b[0] === "Outras" ? -1 : b[1] - a[1]));
+    const [min, folga] = [12, 9];
+    const livre = Math.max(0, h - 8 - ord.length * min - (ord.length - 1) * folga);
+    let y = 4;
+    return new Map(ord.map(([nome, n]) => {
+      const alt = min + (n / lista.length) * livre;
+      const no = { n, y, alt, usado: 0 };
+      y += alt + folga;
+      return [nome, no] as const;
+    }));
+  };
+  const A = montar(esq);
+  const Z = montar(dir);
+  const [xa, xz] = [E, w - D];
+  const meio = (xa + xz) / 2;
+  const faixas = [...A.keys()].flatMap((e) => [...Z.keys()].flatMap((d) => {
+    const n = ligacoes.get(`${e}|${d}`);
+    if (!n) return [];
+    const a = A.get(e)!;
+    const z = Z.get(d)!;
+    const [ta, tz] = [(n / a.n) * a.alt, (n / z.n) * z.alt];
+    const [ya, yz] = [a.y + a.usado, z.y + z.usado];
+    a.usado += ta;
+    z.usado += tz;
+    const cor = cores.get(e) ?? COR_OUTRAS;
+    return [{
+      id: `${e}|${d}`, e, d, n, cor, esp: Math.min(ta, tz),
+      area: `M${xa},${ya}C${meio},${ya} ${meio},${yz} ${xz},${yz}V${yz + tz}C${meio},${yz + tz} ${meio},${ya + ta} ${xa},${ya + ta}Z`,
+      centro: `M${xa},${ya + ta / 2}C${meio},${ya + ta / 2} ${meio},${yz + tz / 2} ${xz},${yz + tz / 2}`,
+    }];
+  }));
+  const no = (nome: string, o: { n: number; y: number; alt: number }, esquerda: boolean) => {
+    const clicar = nome === "Outras" ? undefined : () => alternar(esquerda ? "transp" : "destino", nome);
+    const x = esquerda ? xa - 9 : xz;
+    return (
+      <g key={nome} className={clicar ? "no clicavel" : "no"} onClick={clicar} data-dica={`${nome}: ${num(o.n)} (${pct(o.n, lista.length)})`}
+        {...(clicar && { role: "button", tabIndex: 0, "aria-label": `Filtrar ${nome}`, onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); clicar(); } } })}>
+        <rect x={esquerda ? 0 : xz} y={o.y - 4} width={esquerda ? xa : D} height={o.alt + 8} className="alvo" />
+        <rect x={x} y={o.y} width={9} height={o.alt} rx={4.5} fill={esquerda ? cores.get(nome) ?? COR_OUTRAS : "#CFE2FA"} />
+        <text x={esquerda ? xa - 18 : xz + 18} y={o.y + o.alt / 2 + 5} textAnchor={esquerda ? "end" : "start"} className="nome">{nome} <tspan>{num(o.n)}</tspan></text>
+      </g>
+    );
+  };
+  return (
+    <div ref={ref} className="pn-area pn-fluxo">
+      {w > 0 && h > 0 && (
+        <svg width={w} height={h} role="group" aria-label="Fluxo de transportadoras para destinos">
+          {faixas.map((f) => <path key={f.id} d={f.area} fill={f.cor} className="faixa" data-dica={`${f.e} para ${f.d}: ${num(f.n)}`} />)}
+          {!parado && faixas.map((f) => {
+            const qtd = Math.max(1, Math.round((f.n / lista.length) * 12));
+            return Array.from({ length: qtd }, (_, i) => (
+              <circle key={`${f.id}${i}`} r={Math.max(1.6, Math.min(3.4, f.esp / 5))} className="gota">
+                <animateMotion path={f.centro} dur="6s" begin={`${(-6 * (i + 0.5)) / qtd - f.n % 5}s`} repeatCount="indefinite" />
+              </circle>
+            ));
+          })}
+          {[...A].map(([n, o]) => no(n, o, true))}
+          {[...Z].map(([n, o]) => no(n, o, false))}
+        </svg>
+      )}
+    </div>
+  );
+}
+
+// 24 horas em volta do relógio: quanto mais longe do centro, mais liberações.
+function Relogio({ lista }: { lista: Reg[] }) {
+  const horas = Array.from({ length: 24 }, (_, h) => {
+    const rs = lista.filter((r) => r.hora === h);
+    return { h, n: rs.length, ref: rs.filter((r) => r.refeita).length };
+  });
+  const pico = horas.reduce((a, b) => (b.n > a.n ? b : a));
+  const [R0, R1] = [40, 104];
+  const raio = (v: number) => R0 + (v / pico.n) * (R1 - R0);
+  const pt = (r: number, g: number) => `${(130 + r * Math.sin(g)).toFixed(2)},${(130 - r * Math.cos(g)).toFixed(2)}`;
+  const gomo = (h: number, r0: number, r1: number) => {
+    const [a, b] = [((h + 0.07) / 24) * 2 * Math.PI, ((h + 0.93) / 24) * 2 * Math.PI];
+    return `M${pt(r0, a)}L${pt(r1, a)}A${r1},${r1} 0 0 1 ${pt(r1, b)}L${pt(r0, b)}A${r0},${r0} 0 0 0 ${pt(r0, a)}Z`;
+  };
+  return (
+    <div className="pn-relogio">
+      <svg viewBox="0 0 260 260" role="img" aria-label={`Hora com mais liberações: ${pico.h}h, com ${num(pico.n)}`}>
+        {[1 / 3, 2 / 3, 1].map((f) => <circle key={f} cx="130" cy="130" r={R0 + f * (R1 - R0)} className="volta" />)}
+        <g key={`${lista.length}-${pico.h}`} className="abre">
+          {horas.map((o) => (
+            <g key={o.h} className="gomo" data-dica={`Das ${o.h}h às ${o.h + 1}h: ${num(o.n)} ${o.n === 1 ? "liberação" : "liberações"}, ${num(o.ref)} ${o.ref === 1 ? "refeita" : "refeitas"}`}>
+              <path d={gomo(o.h, R0, R1)} className="alvo" />
+              {o.n > o.ref && <path d={gomo(o.h, R0, raio(o.n - o.ref))} className="azul" />}
+              {o.ref > 0 && <path d={gomo(o.h, raio(o.n - o.ref) + 0.8, raio(o.n) + 0.8)} className="amb" />}
+            </g>
+          ))}
+        </g>
+        {[0, 3, 6, 9, 12, 15, 18, 21].map((h) => {
+          const [x, y] = pt(119, (h / 24) * 2 * Math.PI).split(",").map(Number);
+          return <text key={h} x={x} y={y + 4} textAnchor="middle">{h}h</text>;
+        })}
+        <text x="130" y="131" textAnchor="middle" className="grande">{pico.h}h</text>
+        <text x="130" y="147" textAnchor="middle">pico</text>
+      </svg>
+    </div>
+  );
+}
+
+function Barras({ regs, dim, filtros, alternar }: { regs: Reg[]; dim: "transp" | "destino"; filtros: Filtros; alternar: AbaProps["alternar"] }) {
   const m = new Map<string, { n: number; ref: number }>();
-  if (dim === "turno") TURNOS.forEach((t) => m.set(t.nome, { n: 0, ref: 0 }));
   for (const r of regs) {
     const o = m.get(r[dim]) ?? { n: 0, ref: 0 };
     o.n++;
     if (r.refeita) o.ref++;
     m.set(r[dim], o);
   }
-  const itens = [...m].map(([nome, o]) => ({ nome, ...o }));
-  if (dim !== "turno") itens.sort((a, b) => b.n - a.n);
+  const itens = [...m].map(([nome, o]) => ({ nome, ...o })).sort((a, b) => b.n - a.n);
   const max = Math.max(1, ...itens.map((i) => i.n));
   return (
     <div className="pn-barras">
@@ -333,7 +578,7 @@ function Barras({ regs, dim, filtros, alternar }: { regs: Reg[]; dim: "transp" |
         <button key={i.nome} type="button" aria-pressed={filtros[dim] === i.nome} onClick={() => alternar(dim, i.nome)}
           className={`pn-barra ${filtros[dim] && filtros[dim] !== i.nome ? "apagada" : ""}`}
           data-dica={`${i.nome}: ${num(i.n)}, com ${num(i.ref)} refeitas (${pct(i.ref, i.n)})`}>
-          <span>{i.nome}{dim === "turno" && <em>{TURNOS.find((t) => t.nome === i.nome)!.sub}</em>}</span>
+          <span>{i.nome}</span>
           <div><i className="azul" style={{ width: `${(i.n / max) * 72}%` }} /><b>{num(i.n)}</b><small>· {pct(i.n, regs.length)}</small></div>
         </button>
       ))}
@@ -380,46 +625,6 @@ function escala(max: number) {
   return { topo, marcas: Array.from({ length: Math.round(topo / passo) + 1 }, (_, i) => i * passo) };
 }
 const curto = (n: number) => (n >= 1000 ? `${(n / 1000).toLocaleString("pt-BR")} mil` : String(n));
-
-type Coluna = { chave: string; rotulo: string; a: number; b: number; dica: string };
-function Colunas({ itens, aoClicar }: { itens: Coluna[]; aoClicar?: (chave: string) => void }) {
-  const [ref, { w, h }] = useTamanho();
-  const max = Math.max(...itens.map((i) => i.a + i.b), 1);
-  const { topo, marcas } = escala(max);
-  const [E, C, B] = [48, 22, 24];
-  const vao = Math.max(0, w - E - 4) / itens.length;
-  const alt = Math.max(0, h - C - B);
-  const y = (v: number) => C + alt - (v / topo) * alt;
-  const lw = Math.min(74, vao * 0.68);
-  const cadaRotulo = Math.max(1, Math.ceil(itens.length / Math.max(1, (w - E) / 34)));
-  return (
-    <div ref={ref} className="pn-area">
-      {w > 0 && h > 0 && (
-        <svg width={w} height={h} role="group" aria-label="Gráfico de colunas">
-          {marcas.map((v) => <g key={v}><line x1={E} x2={w} y1={y(v)} y2={y(v)} className="gr" /><text x={E - 9} y={y(v) + 4} textAnchor="end">{curto(v)}</text></g>)}
-          {itens.map((c, i) => {
-            const n = c.a + c.b;
-            const x = E + i * vao + (vao - lw) / 2;
-            const folga = c.a && c.b ? 2 : 0;
-            const clique = aoClicar && {
-              role: "button", tabIndex: 0, className: "col clicavel", onClick: () => aoClicar(c.chave),
-              onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); aoClicar(c.chave); } },
-            };
-            return (
-              <g key={c.chave} className="col" {...clique} aria-label={`${c.dica}: ${num(n)}`} data-dica={`${maiuscula(c.dica)}: ${num(n)} ${n === 1 ? "liberação" : "liberações"}, ${num(c.b)} ${c.b === 1 ? "refeita" : "refeitas"}`}>
-                <rect x={E + i * vao} y={C} width={vao} height={alt + B} className="alvo" />
-                {c.a > 0 && <rect x={x} y={y(c.a)} width={lw} height={y(0) - y(c.a)} rx={2} className="azul" />}
-                {c.b > 0 && <rect x={x} y={y(n)} width={lw} height={Math.max(1, y(c.a) - y(n) - folga)} rx={2} className="amb" />}
-                {n > 0 && vao > 27 && <text x={x + lw / 2} y={y(n) - 6} textAnchor="middle" className="val">{num(n)}</text>}
-                {i % cadaRotulo === 0 && <text x={x + lw / 2} y={h - 5} textAnchor="middle">{vao < 62 && c.rotulo.length > 4 ? c.rotulo.slice(0, 3) : c.rotulo}</text>}
-              </g>
-            );
-          })}
-        </svg>
-      )}
-    </div>
-  );
-}
 
 function Acumulado({ lista }: { lista: Reg[] }) {
   const [ref, { w, h }] = useTamanho();
@@ -470,29 +675,54 @@ const ESTILOS = `
 .pn h1 { font-size:22px; font-weight:600; line-height:1.2; }
 .pn-tit p { color:var(--fraco); }
 .pn-filtros { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
-.pn-filtros label { display:flex; align-items:center; gap:8px; height:42px; padding-left:14px; border:1px solid #2C5A8F; border-radius:9px; background:#0D2F5A; color:var(--fraco); font-weight:600; }
-.pn-filtros select { height:40px; min-width:150px; padding:0 10px 0 2px; background:transparent; color:#fff; font:600 15px "Segoe UI",sans-serif; cursor:pointer; border-radius:8px; }
+.pn-filtros label { display:flex; align-items:center; gap:8px; height:42px; padding-left:14px; border:1px solid #2C5A8F; border-radius:999px; background:#0D2F5A; color:var(--fraco); font-weight:600; }
+.pn-filtros select { height:40px; min-width:150px; padding:0 10px 0 2px; background:transparent; color:#fff; font:600 15px "Segoe UI",sans-serif; cursor:pointer; border-radius:999px; margin-right:12px; }
 .pn-filtros option { background:#0D2F5A; color:#fff; }
-.pn-chip { height:42px; padding:0 14px; border-radius:9px; background:var(--azul); color:#04132B; font-weight:700; }
+.pn-chip { height:42px; padding:0 18px; border-radius:999px; background:var(--azul); color:#04132B; font-weight:700; }
 .pn main { flex:1; min-height:0; padding-top:14px; padding-bottom:14px; display:flex; flex-direction:column; }
 .pn-aviso { margin:auto; padding:60px 10px; font-size:17px; color:var(--fraco); text-align:center; }
 .pn-aviso button { color:#fff; font-weight:600; text-decoration:underline; }
-.pn-card { min-width:0; border:1px solid var(--borda); border-radius:12px; background:linear-gradient(160deg,#0D3261,var(--card) 60%,#082246); }
+.pn-card { min-width:0; border-radius:26px; background:linear-gradient(160deg,rgba(24,74,134,.62),rgba(10,40,80,.72) 60%,rgba(8,34,70,.8)); }
 .pn-geral,.pn-quatro,.pn-det { flex:1; min-height:0; display:grid; gap:14px; }
-.pn-kpis { display:grid; gap:14px; grid-template-columns:repeat(2,minmax(0,1fr)); }
-.pn-kpi1 { grid-column:1/-1; }
-.pn-kpi { position:relative; padding:12px 18px 11px; }
+.pn-kpis { display:grid; gap:14px 10px; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:center; padding:4px 10px; }
+.pn-kpi1,.pn-kpiAnel { grid-column:1/-1; }
 .pn-kpi h2 { font-size:15px; font-weight:400; color:#BBD0EA; }
-.pn-kpi b { display:block; font-size:36px; line-height:1.18; font-weight:600; font-variant-numeric:tabular-nums; }
-.pn-kpi1 b { font-size:48px; line-height:1.02; }
+.pn-kpi b { display:block; font-size:36px; line-height:1.15; font-weight:600; font-variant-numeric:tabular-nums; }
+.pn-kpi1 b { font-size:60px; line-height:1; color:#FFD27A; }
 .pn-kpi b i { font-style:normal; font-size:18px; }
 .pn-kpi small { color:var(--fraco); font-size:13.5px; }
-.pn-mini { position:absolute; right:18px; top:28px; width:120px; fill:none; stroke:#8FB4E2; stroke-width:2.4; stroke-linejoin:round; }
-.pn-mini circle { fill:var(--azul); stroke:none; }
-.pn-anel { position:absolute; right:16px; top:50%; width:46px; margin-top:-23px; fill:none; stroke-width:6; }
-.pn-graf { display:flex; flex-direction:column; padding:14px 18px; min-height:0; }
+.pn-kpiAnel { display:flex; align-items:center; gap:16px; }
+.pn-anel { flex:none; width:92px; fill:none; stroke-width:9; stroke-linecap:round; stroke-linejoin:round; }
+.pn .sweep { transition:stroke-dasharray .8s cubic-bezier(.2,.8,.2,1),stroke-dashoffset .8s cubic-bezier(.2,.8,.2,1),stroke-width .25s,opacity .25s; animation:pnSweep 1s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes pnSweep { from { stroke-dasharray:0 600; } }
+.pn-rosca { flex:1; min-height:0; display:flex; align-items:center; gap:clamp(12px,2vw,30px); }
+.pn-rosca svg { flex:0 1 auto; width:min(46%,250px); max-height:100%; fill:none; overflow:visible; }
+.pn-rosca text,.pn-relogio text { fill:var(--fraco); font-size:12.5px; } .pn-relogio text { font-size:13.5px; } .pn-rosca .grande { font-size:33px; font-weight:600; fill:#fff; } .pn-relogio .grande { font-size:23px; font-weight:600; fill:#fff; }
+.pn-rosca ul { flex:1; min-width:0; display:flex; flex-direction:column; gap:3px; }
+.pn-rosca li > * { width:100%; display:grid; grid-template-columns:12px minmax(0,1fr) auto 46px; align-items:center; gap:10px; padding:5px 10px; border-radius:999px; text-align:left; font-size:15px; }
+.pn-rosca li button:hover { background:rgba(120,175,240,.13); } .pn-rosca li button[aria-pressed=true] { background:rgba(120,175,240,.2); }
+.pn-rosca li i { width:12px; height:12px; border-radius:50%; } .pn-rosca li b { font-weight:600; } .pn-rosca li small { color:var(--fraco); text-align:right; font-size:13.5px; }
+.pn-rosca em { display:block; font-style:normal; font-size:12px; line-height:1.25; color:var(--fraco); }
+.pn .apagada { opacity:.32; }
+.pn-area .lin.linAmb { stroke:var(--amb); stroke-width:2.2; }
+.pn-area .desenha { stroke-dasharray:1; animation:pnDesenha 1.3s cubic-bezier(.4,0,.2,1) both; } @keyframes pnDesenha { from { stroke-dashoffset:1; } to { stroke-dashoffset:0; } }
+.pn-area .surge { animation:pnSurge 1.1s ease-out both; } @keyframes pnSurge { from { opacity:0; } }
+.pn-area .pto circle { opacity:0; stroke:#fff; stroke-width:2; } .pn-area .pto .fixo,.pn-area .pto:hover circle { opacity:1; }
+.pn-area .guia { stroke:#8FB4E2; stroke-dasharray:3 4; opacity:0; } .pn-area .pto:hover .guia { opacity:.8; }
+.pn-fluxo .faixa { opacity:.34; transition:opacity .2s; } .pn-fluxo .faixa:hover { opacity:.7; }
+.pn-fluxo .gota { fill:#fff; opacity:.85; pointer-events:none; }
+.pn-fluxo .nome { fill:#fff; font-size:14.5px; } .pn-fluxo .nome tspan { fill:var(--fraco); font-size:13px; }
+.pn-fluxo .no:hover .nome { text-decoration:underline; }
+.pn-relogio { flex:1; min-height:0; display:flex; justify-content:center; } .pn-relogio svg { height:100%; width:100%; max-height:420px; }
+.pn-relogio .volta { fill:none; stroke:#21497C; stroke-dasharray:2 5; } .pn-relogio .azul { fill:var(--azul); } .pn-relogio .amb { fill:var(--amb); } .pn-relogio .alvo { fill:transparent; }
+.pn-relogio .gomo:hover .alvo { fill:rgba(120,175,240,.16); }
+.pn-relogio .abre { transform-origin:130px 130px; animation:pnAbre .8s cubic-bezier(.2,.9,.25,1) both; } @keyframes pnAbre { from { transform:scale(.45) rotate(-50deg); opacity:0; } }
+.pn-nova { position:fixed; right:24px; bottom:62px; z-index:40; display:flex; align-items:center; gap:11px; max-width:calc(100vw - 32px); padding:12px 20px; border-radius:999px; background:#2FB57C; color:#04200F; font-weight:600; font-size:15px; animation:pnChega .5s cubic-bezier(.2,1.3,.4,1) both; }
+.pn-nova i { flex:none; width:10px; height:10px; border-radius:50%; background:#04200F; } @keyframes pnChega { from { transform:translateX(60px); opacity:0; } }
+@media (prefers-reduced-motion:reduce) { .pn *,.pn *::before { animation:none!important; transition:none!important; } .pn-area .desenha { stroke-dasharray:none; } }
+.pn-graf { display:flex; flex-direction:column; padding:16px 22px; min-height:0; }
 .pn-ct { display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; margin-bottom:8px; }
-.pn-ct h2 { font-size:17px; font-weight:600; border-left:4px solid var(--azul); padding-left:10px; line-height:1.15; }
+.pn-ct h2 { font-size:17px; font-weight:600; line-height:1.15; }
 .pn-ct small { color:var(--fraco); font-size:13.5px; }
 .pn-lado { margin-left:auto; color:var(--fraco); font-weight:600; font-size:13.5px; }
 .pn-lado input { width:min(300px,70vw); height:36px; padding:0 12px; border:1px solid #2C5A8F; border-radius:8px; background:#071D3D; color:#fff; font-weight:400; }
@@ -507,12 +737,12 @@ const ESTILOS = `
 .pn-area .alvo { fill:transparent; } .pn-area .col:hover .alvo { fill:rgba(120,175,240,.1); } .pn-area .clicavel { cursor:pointer; }
 .pn-area .lin { fill:none; stroke:var(--azul); stroke-width:2.6; stroke-linejoin:round; } .pn-area .sob { fill:rgba(76,147,232,.16); }
 .pn-barras { flex:1; display:flex; flex-direction:column; justify-content:space-evenly; gap:2px; }
-.pn-barra { display:grid; grid-template-columns:minmax(96px,28%) minmax(0,1fr); align-items:center; gap:10px; padding:1px 6px 1px 0; border-radius:6px; text-align:left; font-size:15px; color:inherit; }
+.pn-barra { line-height:1.2; display:grid; grid-template-columns:minmax(96px,28%) minmax(0,1fr); align-items:center; gap:10px; padding:1px 6px 1px 0; border-radius:6px; text-align:left; font-size:15px; color:inherit; }
 button.pn-barra:hover { background:rgba(120,175,240,.09); }
 .pn-barra.apagada { opacity:.38; }
 .pn-barra em { display:block; font-style:normal; font-size:12.5px; color:var(--fraco); }
-.pn-barra div { display:flex; align-items:center; border-left:1px solid #2C5A8F; padding:2px 0; white-space:nowrap; }
-.pn-barra i { height:20px; min-width:3px; border-radius:0 4px 4px 0; } .pn-barra b { margin:0 6px 0 10px; font-weight:600; } .pn-barra small { color:var(--fraco); font-size:13.5px; }
+.pn-barra div { display:flex; align-items:center; white-space:nowrap; }
+.pn-barra i { height:16px; min-width:16px; border-radius:999px; transition:width .7s cubic-bezier(.2,.8,.2,1); animation:pnCresce .8s cubic-bezier(.2,.8,.2,1) both; } @keyframes pnCresce { from { width:0; } } .pn-barra b { margin:0 6px 0 10px; font-weight:600; } .pn-barra small { color:var(--fraco); font-size:13.5px; }
 .pn-tab { flex:1; min-height:0; overflow:auto; max-height:420px; scrollbar-width:thin; scrollbar-color:#2C5A8F transparent; }
 .pn-tab table { width:100%; border-collapse:collapse; white-space:nowrap; font-size:14px; }
 .pn-tab th { position:sticky; top:0; z-index:1; background:#0C2D58; color:#BBD0EA; font-weight:600; font-size:13px; text-align:left; padding:6px 12px 7px 2px; box-shadow:inset 0 -1px #2C5A8F; }
@@ -525,14 +755,14 @@ button.pn-barra:hover { background:rgba(120,175,240,.09); }
 .pn-nada { margin:auto; color:var(--fraco); } .pn-mais { margin:10px auto 0; padding:8px 16px; border:1px solid #2C5A8F; border-radius:8px; font-weight:600; }
 .pn footer { position:sticky; bottom:0; z-index:5; background:#020B1C; border-top:1px solid #16365F; }
 .pn footer .pn-larg { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0 16px; }
-.pn nav { display:flex; overflow-x:auto; } .pn nav button { padding:9px 17px; color:var(--fraco); white-space:nowrap; border-bottom:3px solid transparent; }
-.pn nav button[aria-selected=true] { color:#fff; font-weight:600; background:#0D2B52; border-bottom-color:#D9A63C; }
+.pn nav { display:flex; gap:4px; overflow-x:auto; padding:6px 0; } .pn nav button { padding:6px 16px; border-radius:999px; color:var(--fraco); white-space:nowrap; } .pn nav button:hover { color:#fff; }
+.pn nav button[aria-selected=true] { color:#2A1C02; font-weight:600; background:#F2C14E; }
 .pn-vivo { color:var(--fraco); padding:6px 0; } .pn-vivo a { margin-left:8px; color:#A9CCF7; text-decoration:underline; }
 .pn-dica { position:fixed; z-index:50; transform:translate(-50%,-100%); pointer-events:none; width:max-content; max-width:min(380px,92vw); padding:6px 11px; border-radius:7px; background:#EAF2FC; color:#04132B; font-weight:600; font-size:13.5px; }
-@media (max-width:520px) { .pn-kpi { padding:11px 14px; } .pn-kpi:not(.pn-kpi1) b { font-size:29px; } .pn-anel { width:32px; right:12px; top:30px; margin:0; } .pn-kpi h2 { font-size:14px; } .pn-filtros,.pn-filtros label { width:100%; } .pn-filtros select { flex:1; } }
+@media (max-width:520px) { .pn-graf { padding:16px; } .pn-kpi:not(.pn-kpi1) b { font-size:30px; } .pn-rosca { flex-direction:column; } .pn-rosca svg { width:210px; } .pn-rosca ul { width:100%; } .pn-fluxo { min-height:300px; } .pn-fluxo .nome { font-size:12.5px; } .pn-fluxo .nome tspan { font-size:11.5px; } .pn-filtros,.pn-filtros label { width:100%; } .pn-filtros select { flex:1; } }
 @media (min-width:1000px) {
-  .pn-kpis { grid-column:1/-1; grid-template-columns:1.35fr repeat(4,1fr); } .pn-kpi1 { grid-column:auto; }
-  .pn-geral { grid-template-columns:1.62fr 1fr; grid-template-rows:auto minmax(0,1fr) minmax(0,1.06fr); }
+  .pn-kpis { grid-column:1/-1; grid-template-columns:1.25fr 1fr 1fr 1fr 1.45fr; } .pn-kpi1,.pn-kpiAnel { grid-column:auto; } .pn-kpiAnel { justify-content:flex-end; }
+  .pn-geral { grid-template-columns:1.62fr 1fr; grid-template-rows:auto minmax(0,1fr) minmax(0,1.3fr); }
   .pn-quatro { grid-template-columns:1fr 1fr; grid-template-rows:repeat(2,minmax(0,1fr)); }
 }
 @media (min-width:1000px) and (min-height:680px) {

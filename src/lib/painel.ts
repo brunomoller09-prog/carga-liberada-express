@@ -21,7 +21,7 @@ export type LinhaBanco = {
 
 export const MOTIVOS = [
   "Motorista", "Conferente", "Transportadora", "Placa do cavalo", "Placa do baú",
-  "Lacre", "Paletes", "Destino", "Notas fiscais", "Nada (emitida de novo igual)",
+  "Lacre", "Paletes", "Destino", "Notas fiscais", "Nada, saiu igual",
 ];
 
 // Trava contra erro de digitação (ex.: 2828): acima disso não entra na soma.
