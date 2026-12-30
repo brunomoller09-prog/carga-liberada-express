@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { ComprovanteLogistico, type ComprovanteData } from "@/components/ComprovanteLogistico";
-import { listOpcoes, type Opcoes } from "@/lib/opcoes.functions";
+import { listOpcoes, type DaTransportadora, type Opcoes } from "@/lib/opcoes.functions";
 import britaniaLogo from "@/assets/britania-logo.jpg";
 
 export const Route = createFileRoute("/")({
@@ -52,9 +52,21 @@ function gerarIdCarga(d: Date) {
 
 function formatarPlaca(v: string) {
   // Aceita formato antigo (ABC-1234) e Mercosul (ABC1D23). Mantém apenas letras/números, máx 7.
+  // Corrige a troca comum de O/0 e I/1 onde só pode ser letra (3 primeiras)
+  // ou só pode ser número (4ª, 6ª e 7ª posições).
   const clean = (v || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 7);
-  if (clean.length <= 3) return clean;
-  return `${clean.slice(0, 3)}-${clean.slice(3)}`;
+  const certo = [...clean]
+    .map((c, i) => {
+      if (i < 3) return c === "0" ? "O" : c === "1" ? "I" : c;
+      if (i === 4) return c;
+      return c === "O" ? "0" : c === "I" ? "1" : c;
+    })
+    .join("");
+  return certo.length <= 3 ? certo : `${certo.slice(0, 3)}-${certo.slice(3)}`;
+}
+
+function placaValida(v: string) {
+  return /^[A-Z]{3}-\d[A-Z0-9]\d{2}$/.test(v);
 }
 
 // Compara nomes ignorando acento, maiúscula e espaço sobrando.
@@ -110,27 +122,32 @@ function LiberacaoCarga() {
   const isTerceiro = destino === "TERCEIRO";
 
   // O que ainda falta para poder finalizar (mostrado no painel lateral).
-  // Placa completa = 7 letras/números (ABC1D23 ou ABC1234), sem contar o hífen.
-  const placaOk = (p: string) => p.replace(/[^A-Z0-9]/g, "").length === 7;
   // Erro comum: digitar a transportadora no campo do motorista.
   const motoristaEhTransportadora =
     opcoes.transportadoras.some((t) => chaveNome(t) === chaveNome(motorista)) ||
     (!!motorista && chaveNome(motorista) === chaveNome(transportadora));
   const motoristaOk = nomeValido(motorista) && !motoristaEhTransportadora;
-  const veiculoOk = placaOk(placaCavalo) && placaOk(placaBau) && motoristaOk && nomeValido(transportadora);
+  const veiculoOk = placaValida(placaCavalo) && placaValida(placaBau) && motoristaOk && nomeValido(transportadora);
   const cargaOk = Number(paletes) > 0 && !!lacre1.trim() && nomeValido(conferente);
 
-  const motoristasDaTransportadora = nomesDeMotoristas(opcoes, transportadora);
+  // Motoristas e placas mostrados são só os da transportadora escolhida.
+  const motoristasDaTransportadora = daTransportadora(opcoes.motoristas, transportadora);
+  const cavalosDaTransportadora = daTransportadora(opcoes.cavalos, transportadora);
+  const bausDaTransportadora = daTransportadora(opcoes.baus, transportadora);
+  const faltaTransportadora =
+    opcoes.transportadoras.length > 0 && !transportadora ? "Escolha a transportadora primeiro" : undefined;
+  // Trocar de transportadora recria os seletores (fecha um "Outro" aberto).
+  const chaveTransportadora = !transportadora ? "sem" : opcoes.transportadoras.includes(transportadora) ? transportadora : "outra";
 
   // TODOS os campos são obrigatórios. Esta lista aparece no painel lateral
   // e o botão Finalizar só libera quando tudo estiver preenchido.
   const pendencias = [
     { ok: !!destino && !!endereco.trim(), texto: isTerceiro && !endereco.trim() ? "Endereço do terceiro" : "Destino" },
     { ok: cbs.length > 0, texto: "Pelo menos uma nota fiscal" },
-    { ok: placaOk(placaCavalo), texto: "Placa do cavalo" },
-    { ok: placaOk(placaBau), texto: "Placa do baú" },
     { ok: nomeValido(transportadora), texto: "Transportadora" },
     { ok: motoristaOk, texto: "Motorista" },
+    { ok: placaValida(placaCavalo), texto: "Placa do cavalo" },
+    { ok: placaValida(placaBau), texto: "Placa do baú" },
     { ok: Number(paletes) > 0, texto: "Paletes" },
     { ok: !!lacre1.trim(), texto: "Lacre" },
     { ok: nomeValido(conferente), texto: "Conferente" },
@@ -143,11 +160,14 @@ function LiberacaoCarga() {
     setEndereco(v === "TERCEIRO" ? "" : found?.endereco ?? "");
   }
 
-  // Trocar a transportadora limpa o motorista se ele não for dela.
+  // Trocar a transportadora limpa motorista e placas que não forem dela.
   function handleTransportadora(v: string) {
     setTransportadora(v);
-    const lista = nomesDeMotoristas(opcoes, v);
-    setMotorista((m) => (lista.includes(m) ? m : ""));
+    const manter = (lista: DaTransportadora[]) => (atual: string) =>
+      daTransportadora(lista, v).includes(atual) ? atual : "";
+    setMotorista(manter(opcoes.motoristas));
+    setPlacaCavalo(manter(opcoes.cavalos));
+    setPlacaBau(manter(opcoes.baus));
   }
 
   // Chamado pela estação de leitura quando um código completo (44 dígitos) é lido.
@@ -342,30 +362,42 @@ function LiberacaoCarga() {
 
               <Etapa numero={3} titulo="Veículo e motorista" concluida={veiculoOk}>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <Campo rotulo="Placa do cavalo">
-                    <input value={placaCavalo} onChange={(e) => setPlacaCavalo(formatarPlaca(e.target.value))}
-                      className="lb-input lb-placa" maxLength={8} placeholder="ABC-1D23" autoComplete="off" />
-                  </Campo>
-                  <Campo rotulo="Placa do baú">
-                    <input value={placaBau} onChange={(e) => setPlacaBau(formatarPlaca(e.target.value))}
-                      className="lb-input lb-placa" maxLength={8} placeholder="ABC-1D23" autoComplete="off" />
-                  </Campo>
-                  <SeletorNome
+                  <Seletor
                     rotulo="Transportadora"
                     opcoes={opcoes.transportadoras}
                     valor={transportadora}
                     onChange={handleTransportadora}
                     dicaOutro="Nome da transportadora"
                   />
-                  <SeletorNome
-                    key={!transportadora ? "sem" : opcoes.transportadoras.includes(transportadora) ? transportadora : "outra"}
+                  <Seletor
+                    key={`motorista-${chaveTransportadora}`}
                     rotulo="Motorista"
                     opcoes={motoristasDaTransportadora}
                     valor={motorista}
                     onChange={setMotorista}
                     erro={motoristaEhTransportadora ? "Esse é o nome da transportadora. Digite o do motorista." : undefined}
                     dicaOutro="Nome e sobrenome"
-                    bloqueado={opcoes.transportadoras.length > 0 && !transportadora ? "Escolha a transportadora primeiro" : undefined}
+                    bloqueado={faltaTransportadora}
+                  />
+                  <Seletor
+                    key={`cavalo-${chaveTransportadora}`}
+                    rotulo="Placa do cavalo"
+                    opcoes={cavalosDaTransportadora}
+                    valor={placaCavalo}
+                    onChange={setPlacaCavalo}
+                    dicaOutro="ABC-1D23"
+                    bloqueado={faltaTransportadora}
+                    placa
+                  />
+                  <Seletor
+                    key={`bau-${chaveTransportadora}`}
+                    rotulo="Placa do baú"
+                    opcoes={bausDaTransportadora}
+                    valor={placaBau}
+                    onChange={setPlacaBau}
+                    dicaOutro="ABC-1D23"
+                    bloqueado={faltaTransportadora}
+                    placa
                   />
                 </div>
               </Etapa>
@@ -378,7 +410,7 @@ function LiberacaoCarga() {
                   <Campo rotulo="Lacre">
                     <input value={lacre1} onChange={(e) => setLacre1(e.target.value)} className="lb-input" inputMode="numeric" autoComplete="off" />
                   </Campo>
-                  <SeletorNome
+                  <Seletor
                     rotulo="Conferente"
                     opcoes={opcoes.conferentes}
                     valor={conferente}
@@ -465,28 +497,31 @@ function Campo({ rotulo, obrigatorio, children }: { rotulo: string; obrigatorio?
   );
 }
 
-// Motoristas da transportadora escolhida. Se ela não tiver nenhum cadastrado
-// (ou for "Outro"), mostra todos.
-function nomesDeMotoristas(opcoes: Opcoes, transportadora: string) {
-  const dela = opcoes.motoristas.filter((m) => !m.transportadora || m.transportadora === transportadora);
-  return [...new Set((dela.length ? dela : opcoes.motoristas).map((m) => m.nome))];
+// Itens (motoristas ou placas) da transportadora escolhida. Se ela não tiver
+// nenhum cadastrado (ou for "Outro"), mostra todos.
+function daTransportadora(lista: DaTransportadora[], transportadora: string) {
+  const dela = lista.filter((m) => !m.transportadora || m.transportadora === transportadora);
+  return [...new Set((dela.length ? dela : lista).map((m) => m.nome))];
 }
 
 const OUTRO = "__outro__";
 
 // Lista de seleção com a opção "Outro", que abre um campo para digitar.
 // Se a lista vier vazia (falha ao carregar), vira direto um campo de texto.
-function SeletorNome({
-  rotulo, opcoes, valor, onChange, dicaOutro, bloqueado, erro,
+function Seletor({
+  rotulo, opcoes, valor, onChange, dicaOutro, bloqueado, erro, placa,
 }: {
-  rotulo: string; opcoes: string[]; valor: string; onChange: (v: string) => void; dicaOutro: string; bloqueado?: string; erro?: string;
+  rotulo: string; opcoes: string[]; valor: string; onChange: (v: string) => void; dicaOutro: string; bloqueado?: string; erro?: string; placa?: boolean;
 }) {
   const [outro, setOutro] = useState(false);
   const semLista = opcoes.length === 0;
   const naLista = opcoes.includes(valor);
   // Valor fora da lista (ex.: conferente lembrado) também abre em "Outro".
   const digitando = semLista || outro || (!!valor && !naLista);
-  const invalido = digitando && !!valor.trim() && !nomeValido(valor);
+  // Placa: só reclama quando já tem os 7 caracteres (ABC-1D23).
+  const invalido = digitando && (placa ? valor.length === 8 && !placaValida(valor) : !!valor.trim() && !nomeValido(valor));
+  const mensagem = placa ? "Placa inválida. Use ABC-1234 ou ABC-1D23." : "Digite só o nome, sem números.";
+  const classe = `lb-input ${placa ? "lb-placa" : ""}`;
 
   if (bloqueado) {
     return (
@@ -501,7 +536,7 @@ function SeletorNome({
       {!semLista && (
         <Campo rotulo={rotulo}>
           <select
-            className="lb-input lb-select"
+            className={`${digitando || !valor ? "lb-input" : classe} lb-select`}
             value={digitando ? OUTRO : valor}
             onChange={(e) => {
               const v = e.target.value;
@@ -517,17 +552,17 @@ function SeletorNome({
       )}
       {digitando && (
         <label className={semLista ? "block" : "mt-2 block"}>
-          <span className={semLista ? "lb-rotulo" : "sr-only"}>{semLista ? rotulo : `${rotulo}: outro nome`}</span>
+          <span className={semLista ? "lb-rotulo" : "sr-only"}>{semLista ? rotulo : `${rotulo}: outro`}</span>
           <input
             value={valor}
-            onChange={(e) => { setOutro(true); onChange(e.target.value.toUpperCase()); }}
+            onChange={(e) => { setOutro(true); onChange(placa ? formatarPlaca(e.target.value) : e.target.value.toUpperCase()); }}
             autoFocus={outro && !valor}
-            className="lb-input"
+            className={classe}
             placeholder={dicaOutro}
-            maxLength={60}
+            maxLength={placa ? 8 : 60}
             autoComplete="off"
           />
-          {(erro || invalido) && <span className="lb-campo-erro">{erro ?? "Digite só o nome, sem números."}</span>}
+          {(erro || invalido) && <span className="lb-campo-erro">{erro ?? mensagem}</span>}
         </label>
       )}
     </div>
