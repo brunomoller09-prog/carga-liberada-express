@@ -126,6 +126,7 @@ function PainelPage() {
   const transps = useMemo(() => [...new Set((regs ?? []).map((r) => r.transp))].sort(), [regs]);
 
   const [dica, setDica] = useState<{ x: number; y: number; texto: string } | null>(null);
+  useEffect(() => setDica(null), [filtros, aba]);
   const mostrarDica = (e: React.PointerEvent) => {
     const el = (e.target as Element).closest("[data-dica]");
     if (!el) { if (dica) setDica(null); return; }
@@ -218,12 +219,18 @@ function VisaoGeral({ lista, filtros, filtrar, alternar, cores }: AbaProps) {
     return [...m.values()];
   }, [lista, filtros.mes]);
 
+  const totais = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of lista) m.set(r.mes, (m.get(r.mes) ?? 0) + 1);
+    return m;
+  }, [lista]);
+
   const porTransp = contar(filtrar("transp"), "transp");
   const maiores = porTransp.filter((t) => cores.has(t.nome));
   const outras = porTransp.filter((t) => !cores.has(t.nome));
   const fatias: Fatia[] = maiores.map((t) => ({ ...t, cor: cores.get(t.nome)! }));
   if (outras.length === 1) fatias.push({ ...outras[0], cor: COR_OUTRAS });
-  else if (outras.length) fatias.push({ nome: "Outras", n: outras.reduce((s, o) => s + o.n, 0), cor: COR_OUTRAS, sub: `${outras.length} com poucas cargas`, dica: outras.map((o) => `${o.nome} ${num(o.n)}`).join(", ") });
+  else if (outras.length) fatias.push({ nome: "Outras", n: outras.reduce((s, o) => s + o.n, 0), cor: COR_OUTRAS, dica: outras.map((o) => `${o.nome} ${num(o.n)}`).join(", ") });
 
   return (
     <div className="pn-geral">
@@ -236,7 +243,7 @@ function VisaoGeral({ lista, filtros, filtrar, alternar, cores }: AbaProps) {
       </div>
 
       <Cartao titulo="Ritmo das liberações" sub={filtros.mes ? "por dia" : "por semana, clique para abrir o mês"} lado={<span className="pn-leg"><i className="azul" />Total<i className="amb" />Refeitas</span>}>
-        <Curva pontos={pontos} semanal={!filtros.mes} aoClicar={filtros.mes ? undefined : (mes) => alternar("mes", mes)} />
+        <Curva pontos={pontos} totais={totais} semanal={!filtros.mes} aoClicar={filtros.mes ? undefined : (mes) => alternar("mes", mes)} />
       </Cartao>
       <Cartao titulo="Transportadoras">
         <Rosca fatias={fatias} escolhida={filtros.transp} aoClicar={(n) => alternar("transp", n)} centro="liberações" />
@@ -276,7 +283,7 @@ function Correcoes({ lista, filtros, filtrar, alternar }: AbaProps) {
           ))}</div>
         )}
       </Cartao>
-      <Cartao titulo="Paletes expedidos" sub="acumulado"><Acumulado lista={lista} /></Cartao>
+      <Cartao titulo="Paletes expedidos" sub="acumulado"><Acumulado lista={lista} umMes={!!filtros.mes} /></Cartao>
       <Cartao titulo="Turnos"><Rosca fatias={fatias} escolhida={filtros.turno} aoClicar={(n) => alternar("turno", n)} centro="liberações" /></Cartao>
     </div>
   );
@@ -390,20 +397,39 @@ function suave(p: [number, number][]) {
   return s;
 }
 
+// Datas do eixo. Todos os meses: o último dia de cada mês (fechamento).
+// Um mês só: 1, 5, 10... e o último dia dele.
+const fimDoMes = (dia: number) => Date.UTC(data(dia).getUTCFullYear(), data(dia).getUTCMonth() + 1, 0) / 86_400_000;
+function datasDoEixo(ini: number, fim: number, umMes: boolean, x: (d: number) => number) {
+  let ds: number[] = [];
+  if (umMes) {
+    const um = fim - data(fim).getUTCDate() + 1;
+    ds = [1, 5, 10, 15, 20, 25].map((d) => um + d - 1).concat(fim);
+  } else for (let d = fimDoMes(ini); d <= fim; d = fimDoMes(d + 1)) ds.push(d);
+  // Tela estreita: tira as que encostam, sempre mantendo a última.
+  const ok: number[] = [];
+  for (const d of ds.reverse()) if (!ok.length || x(ok[ok.length - 1]) - x(d) >= 42) ok.push(d);
+  return ok;
+}
+
 type Ponto = { dia: number; n: number; ref: number };
-function Curva({ pontos, semanal, aoClicar }: { pontos: Ponto[]; semanal: boolean; aoClicar?: (mes: string) => void }) {
+function Curva({ pontos, totais, semanal, aoClicar }: { pontos: Ponto[]; totais: Map<string, number>; semanal: boolean; aoClicar?: (mes: string) => void }) {
   const [ref, { w, h }] = useTamanho();
   const maior = pontos.reduce((a, b) => (b.n > a.n ? b : a));
   const { topo, marcas } = escala(maior.n);
   const [E, D, C, B] = [42, 18, 26, 24];
   const larg = Math.max(0, w - E - D);
-  const x = (i: number) => E + (pontos.length > 1 ? (i / (pontos.length - 1)) * larg : larg / 2);
+  // Posição pela data de verdade; a semana fica no meio dela (quinta-feira).
+  const diaDe = (p: Ponto) => p.dia + (semanal ? 3 : 0);
+  const ini = diaDe(pontos[0]);
+  const fim = Math.max(fimDoMes(ini), fimDoMes(pontos[pontos.length - 1].dia));
+  const px = (d: number) => E + ((d - ini) / Math.max(1, fim - ini)) * larg;
+  const x = (i: number) => px(diaDe(pontos[i]));
   const y = (v: number) => C + (1 - v / topo) * Math.max(0, h - C - B);
-  const vao = larg / Math.max(1, pontos.length - 1);
+  const vao = ((semanal ? 7 : 1) / Math.max(1, fim - ini)) * larg;
   const linha = suave(pontos.map((p, i) => [x(i), y(p.n)]));
   const linhaRef = suave(pontos.map((p, i) => [x(i), y(p.ref)]));
   const fecha = `L${x(pontos.length - 1)},${y(0)}L${x(0)},${y(0)}Z`;
-  const cada = Math.max(1, Math.ceil(pontos.length / Math.max(1, larg / 62)));
   const iMaior = pontos.indexOf(maior);
   const mesDe = (dia: number) => new Date(dia * 86_400_000).toISOString().slice(0, 7);
   // Muda quando os dados mudam, para a curva ser desenhada de novo.
@@ -424,17 +450,22 @@ function Curva({ pontos, semanal, aoClicar }: { pontos: Ponto[]; semanal: boolea
             <path d={linhaRef} className="lin linAmb desenha" pathLength={1} />
           </g>
           {pontos.map((p, i) => {
-            const abrir = aoClicar && (() => aoClicar(mesDe(i === pontos.length - 1 ? p.dia : p.dia + 3)));
+            const abrir = aoClicar && (() => aoClicar(mesDe(diaDe(p))));
             return (
               <g key={p.dia} className={`pto ${abrir ? "clicavel" : ""}`} onClick={abrir}
                 data-dica={`${semanal ? `${ddmm(p.dia)} a ${ddmm(p.dia + 6)}` : ddmm(p.dia)}: ${num(p.n)} ${p.n === 1 ? "liberação" : "liberações"}, ${num(p.ref)} ${p.ref === 1 ? "refeita" : "refeitas"}`}>
                 <rect x={x(i) - vao / 2} y={C} width={Math.max(6, vao)} height={Math.max(0, h - C)} className="alvo" />
                 <line x1={x(i)} x2={x(i)} y1={y(p.n)} y2={y(0)} className="guia" />
                 <circle cx={x(i)} cy={y(p.n)} r="5.5" className={i === iMaior ? "azul fixo" : "azul"} />
-                {i % cada === 0 && <text x={x(i)} y={h - 5} textAnchor="middle">{ddmm(p.dia)}</text>}
               </g>
             );
           })}
+          {datasDoEixo(ini, fim, !semanal, px).map((d) => (
+            <g key={d}>
+              {semanal && <line x1={px(d)} x2={px(d)} y1={C} y2={y(0)} className="fecha" />}
+              <text x={px(d)} y={h - 5} textAnchor="middle" data-dica={semanal ? `${maiuscula(nomeMes(mesDe(d)))}: ${num(totais.get(mesDe(d)) ?? 0)} liberações` : undefined}>{ddmm(d)}</text>
+            </g>
+          ))}
           <text x={Math.min(w - D - 40, Math.max(E + 40, x(iMaior)))} y={y(maior.n) - 11} textAnchor="middle" className="val">pico: {num(maior.n)}</text>
         </svg>
       )}
@@ -626,7 +657,7 @@ function escala(max: number) {
 }
 const curto = (n: number) => (n >= 1000 ? `${(n / 1000).toLocaleString("pt-BR")} mil` : String(n));
 
-function Acumulado({ lista }: { lista: Reg[] }) {
+function Acumulado({ lista, umMes }: { lista: Reg[]; umMes: boolean }) {
   const [ref, { w, h }] = useTamanho();
   const pontos = useMemo(() => {
     const m = new Map<number, number>();
@@ -635,20 +666,21 @@ function Acumulado({ lista }: { lista: Reg[] }) {
     return [...m].sort((a, b) => a[0] - b[0]).map(([dia, v]) => ({ dia, v, total: (s += v) }));
   }, [lista]);
   const fim = pontos[pontos.length - 1];
-  const ini = pontos[0].dia - 1;
+  const ini = umMes ? fimDoMes(fim.dia) - data(fimDoMes(fim.dia)).getUTCDate() + 1 : pontos[0].dia - 1;
+  const fecha = fimDoMes(fim.dia);
   const { topo, marcas } = escala(fim.total);
-  const [E, D, C, B] = [56, 14, 24, 24];
-  const x = (d: number) => E + ((d - ini) / (fim.dia - ini)) * Math.max(0, w - E - D);
+  const [E, D, C, B] = [56, 22, 24, 24];
+  const x = (d: number) => E + ((d - ini) / (fecha - ini)) * Math.max(0, w - E - D);
   const y = (v: number) => C + (1 - v / topo) * Math.max(0, h - C - B);
   // Degraus: o total só sobe no dia em que teve carga.
   const linha = `M${x(ini)},${y(0)}` + pontos.map((p) => `H${x(p.dia).toFixed(1)}V${y(p.total).toFixed(1)}`).join("");
-  const datas = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(ini + (fim.dia - ini) * f)).filter((d, i, a) => a.indexOf(d) === i);
+  const datas = datasDoEixo(ini, fecha, umMes, x);
   return (
     <div ref={ref} className="pn-area">
       {w > 0 && h > 0 && (
         <svg width={w} height={h} role="img" aria-label={`Paletes acumulados: ${num(fim.total)}`}>
           {marcas.map((v) => <g key={v}><line x1={E} x2={w - D} y1={y(v)} y2={y(v)} className="gr" /><text x={E - 9} y={y(v) + 4} textAnchor="end">{curto(v)}</text></g>)}
-          {datas.map((d, i) => <text key={d} x={x(d)} y={h - 5} textAnchor={i === datas.length - 1 ? "end" : "middle"}>{ddmm(d)}</text>)}
+          {datas.map((d) => <text key={d} x={x(d)} y={h - 5} textAnchor="middle">{ddmm(d)}</text>)}
           <path d={`${linha}V${y(0)}Z`} className="sob" /><path d={linha} className="lin" />
           <circle cx={x(fim.dia)} cy={y(fim.total)} r="4.5" className="azul" />
           <text x={x(fim.dia)} y={y(fim.total) - 9} textAnchor="end" className="val">{num(fim.total)}</text>
@@ -708,7 +740,7 @@ const ESTILOS = `
 .pn-area .desenha { stroke-dasharray:1; animation:pnDesenha 1.3s cubic-bezier(.4,0,.2,1) both; } @keyframes pnDesenha { from { stroke-dashoffset:1; } to { stroke-dashoffset:0; } }
 .pn-area .surge { animation:pnSurge 1.1s ease-out both; } @keyframes pnSurge { from { opacity:0; } }
 .pn-area .pto circle { opacity:0; stroke:#fff; stroke-width:2; } .pn-area .pto .fixo,.pn-area .pto:hover circle { opacity:1; }
-.pn-area .guia { stroke:#8FB4E2; stroke-dasharray:3 4; opacity:0; } .pn-area .pto:hover .guia { opacity:.8; }
+.pn-area .fecha { stroke:#2C5A8F; stroke-dasharray:2 5; pointer-events:none; } .pn-area .guia { stroke:#8FB4E2; stroke-dasharray:3 4; opacity:0; } .pn-area .pto:hover .guia { opacity:.8; }
 .pn-fluxo .faixa { opacity:.34; transition:opacity .2s; } .pn-fluxo .faixa:hover { opacity:.7; }
 .pn-fluxo .gota { fill:#fff; opacity:.85; pointer-events:none; }
 .pn-fluxo .nome { fill:#fff; font-size:14.5px; } .pn-fluxo .nome tspan { fill:var(--fraco); font-size:13px; }
