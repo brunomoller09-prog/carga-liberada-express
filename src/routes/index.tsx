@@ -549,7 +549,7 @@ function Seletor({
           >
             <option value="">Selecione</option>
             {opcoes.map((o) => <option key={o} value={o}>{o}</option>)}
-            <option value={OUTRO}>Outro (digitar)</option>
+            <option value={OUTRO} className="lb-opcao-outro">➕ OUTRO (digitar)</option>
           </select>
         </Campo>
       )}
@@ -857,6 +857,8 @@ const ESTILOS = `
 .lb-select { appearance: none; padding-right: 36px; cursor: pointer;
   background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%230D3B6B' stroke-width='2'%3E%3Cpath d='M1 1l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 14px center; }
 .lb-select:disabled { background-color: var(--papel); color: var(--cinza); cursor: not-allowed; }
+.lb-select option { background: #fff; color: var(--tinta); font-weight: 400; }
+.lb-select option.lb-opcao-outro { background: #F2A900; color: #082A4D; font-weight: 700; }
 .lb-campo-erro { display: block; margin-top: 4px; font-size: 13px; font-weight: 600; color: var(--vermelho); }
 .lb-placa { font-family: "Barlow Condensed", sans-serif; font-weight: 600; font-size: 19px; letter-spacing: 1.5px; text-transform: uppercase; }
 
