@@ -21,7 +21,7 @@ SUPABASE_SERVICE_ROLE_KEY (só servidor), NITRO_PRESET. Nunca commitar `.env`.
 - `src/lib/opcoes.functions.ts`: listas de transportadora, motorista, placas e conferente (motorista e placas filtrados pela transportadora), lidas da tabela `opcoes_liberacao` (editável no Supabase, sem deploy). NÃO colocar nomes de pessoas no código: o repositório é público. "Outro" abre digitação.
 - `src/components/ComprovanteLogistico.tsx`: documento oficial LG-SC.FO.030 (impressão). NÃO alterar o layout sem o Bruno pedir.
 - `src/routes/historico.tsx`: histórico com senha (filtros, paginação, CSV). `historico-senha.tsx`: tela de senha.
-- `src/routes/painel.tsx`: painel de indicadores no visual do painel do Logisti Check (escuro, estilo Power BI), mesma senha do histórico. Contas em `src/lib/painel.ts`, busca com cache no servidor em `src/lib/painel.functions.ts`. Ignora testes; NF repetida vale só na última liberação.
+- `src/routes/painel.tsx`: painel de indicadores no visual do painel do Logisti Check (escuro, estilo Power BI), mesma senha do histórico. Contas em `src/lib/painel.ts`, busca com cache no servidor em `src/lib/painel.functions.ts`. Ignora testes; NF repetida vale só na última liberação. Turnos: só A e B (C entra no B, comercial não conta); A = 5h–14h30 até 15/12/2026 e 5h–13h54 a partir de 16/12/2026.
 - `src/lib/gate.functions.ts`: sessão por cookie (2h) + senha. `releases.functions.ts`: lê com service role (limite 2000).
 - Leitura da tabela é bloqueada para anon; só o servidor (service_role) lê. INSERT é aberto para anon (risco conhecido).
 - Não editar à mão: `src/routeTree.gen.ts`, `src/integrations/supabase/types.ts`, `src/components/ui/*`.

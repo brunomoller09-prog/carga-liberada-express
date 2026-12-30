@@ -25,11 +25,14 @@ type Filtros = Record<Dim, string>;
 
 const SEM_FILTRO: Filtros = { mes: "", transp: "", destino: "", turno: "" };
 const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+// Só turnos A e B: o comercial não conta e o que sair no horário do C entra no B.
+// Em 16/12/2026 a escala mudou: o A passou a terminar às 13h54 (antes, 14h30).
+const NOVA_ESCALA = Date.UTC(2026, 11, 16) / 86_400_000;
 const TURNOS = [
-  { nome: "Turno A", sub: "5h às 14h30" },
-  { nome: "Turno B", sub: "14h30 às 23h" },
-  { nome: "Turno C", sub: "23h às 5h" },
+  { nome: "Turno A", sub: "5h às 13h54 (até 15/12, 14h30)" },
+  { nome: "Turno B", sub: "resto do dia, com o turno C" },
 ];
+const turnoDe = (dia: number, min: number) => TURNOS[min >= 300 && min < (dia >= NOVA_ESCALA ? 834 : 870) ? 0 : 1].nome;
 const ABAS = ["Visão geral", "Destinos e correções", "Detalhe das liberações"];
 
 const num = (n: number) => n.toLocaleString("pt-BR");
@@ -51,7 +54,7 @@ function abrirPacote(p: PacotePainel): Reg[] {
     const d = data(l[0]);
     return {
       dia: l[0], mes: `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`, min: l[1], hora: Math.floor(l[1] / 60),
-      turno: TURNOS[l[1] >= 300 && l[1] < 870 ? 0 : l[1] >= 870 && l[1] < 1380 ? 1 : 2].nome,
+      turno: turnoDe(l[0], l[1]),
       transp: titulo(t[l[2]]), destino: titulo(t[l[3]]), motorista: titulo(t[l[4]]), conferente: titulo(t[l[5]]), placa: t[l[6]],
       notas: l[7], paletes: l[8], refeita: l[9] > 0, motivos: l[10],
     };
