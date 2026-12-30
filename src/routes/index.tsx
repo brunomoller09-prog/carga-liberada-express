@@ -122,16 +122,19 @@ function LiberacaoCarga() {
   const isTerceiro = destino === "TERCEIRO";
 
   // O que ainda falta para poder finalizar (mostrado no painel lateral).
-  // Erro comum: digitar a transportadora no campo do motorista.
+  // Nome de transportadora digitado no campo do motorista é recusado, a menos
+  // que exista um motorista cadastrado com esse nome (ex.: o motorista Batista).
+  const motoristasDaTransportadora = daTransportadora(opcoes.motoristas, transportadora);
+  const motoristaCadastrado = motoristasDaTransportadora.some((m) => chaveNome(m) === chaveNome(motorista));
   const motoristaEhTransportadora =
-    opcoes.transportadoras.some((t) => chaveNome(t) === chaveNome(motorista)) ||
-    (!!motorista && chaveNome(motorista) === chaveNome(transportadora));
+    !motoristaCadastrado &&
+    (opcoes.transportadoras.some((t) => chaveNome(t) === chaveNome(motorista)) ||
+      (!!motorista && chaveNome(motorista) === chaveNome(transportadora)));
   const motoristaOk = nomeValido(motorista) && !motoristaEhTransportadora;
   const veiculoOk = placaValida(placaCavalo) && placaValida(placaBau) && motoristaOk && nomeValido(transportadora);
   const cargaOk = Number(paletes) > 0 && !!lacre1.trim() && nomeValido(conferente);
 
   // Motoristas e placas mostrados são só os da transportadora escolhida.
-  const motoristasDaTransportadora = daTransportadora(opcoes.motoristas, transportadora);
   const cavalosDaTransportadora = daTransportadora(opcoes.cavalos, transportadora);
   const bausDaTransportadora = daTransportadora(opcoes.baus, transportadora);
   const faltaTransportadora =
